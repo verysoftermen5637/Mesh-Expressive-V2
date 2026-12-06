@@ -28,6 +28,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -87,6 +88,15 @@ fun CdzSolveOverlay(viewModel: MeshMainViewModel) {
     )
 
     var activeGosuslugiLoginUrl by remember(current.nonce) { mutableStateOf<String?>(null) }
+
+    val pendingAutoWebUrl = solveViewModel.autoOpenWebUrl
+    LaunchedEffect(pendingAutoWebUrl) {
+        if (!pendingAutoWebUrl.isNullOrBlank()) {
+            solveViewModel.consumeAutoOpenWebUrl()
+            viewModel.closeCdzSolve()
+            viewModel.openTestInAppBrowser(pendingAutoWebUrl, current.title)
+        }
+    }
 
     Dialog(
         onDismissRequest = { viewModel.closeCdzSolve() },
@@ -152,8 +162,9 @@ fun CdzSolveOverlay(viewModel: MeshMainViewModel) {
                     onClose = { viewModel.closeCdzSolve() },
                     onOpenResult = { url -> viewModel.openCdzResult(url) },
                     onOpenInBrowser = {
+                        val targetBrowserUrl = solveViewModel.webFallbackUrl ?: current.url
                         viewModel.closeCdzSolve()
-                        viewModel.openTestInAppBrowser(current.url, current.title)
+                        viewModel.openTestInAppBrowser(targetBrowserUrl, current.title)
                     },
                     onOpenExternalBrowser = {
                         runCatching {

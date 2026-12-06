@@ -185,7 +185,16 @@ class CdzSolveClient private constructor(
         if (!sessionRefreshed) {
             jar.remove("Session-Id-External")
             jar.remove("Session-Eom-Profile")
-            val boot = CdzSessionBootstrap.bootstrap(cookies = jar, client = httpClient)
+            val activeRegion = runCatching { sessionManager.getActiveRegion() }.getOrNull()
+            val schoolBaseUrl = activeRegion?.apiSchoolUrl?.takeIf { it.isNotBlank() }
+                ?: "https://school.mos.ru"
+            val rgnCode = activeRegion?.rgn?.takeIf { it > 0 }?.toString() ?: "77"
+            val boot = CdzSessionBootstrap.bootstrap(
+                cookies = jar,
+                client = httpClient,
+                schoolBaseUrl = schoolBaseUrl,
+                rgn = rgnCode,
+            )
             if (boot != null) {
                 jar.putAll(boot.cookies)
                 if (!boot.token.isNullOrBlank()) eomToken = boot.token
@@ -288,12 +297,17 @@ class CdzSolveClient private constructor(
         }
     }
 
-    private fun param(name: String): String {
-        val query = pageUrl.substringAfter('?', "")
-        return query.split('&')
-            .firstOrNull { it.substringBefore('=') == name }
+    internal fun param(name: String): String {
+        val query = pageUrl.substringAfter('?', "").substringBefore('#')
+        val raw = query.split('&')
+            .firstOrNull { pair ->
+                val rawKey = pair.substringBefore('=')
+                rawKey == name || runCatching { URLDecoder.decode(rawKey, "UTF-8") }.getOrNull() == name
+            }
             ?.substringAfter('=', "")
             .orEmpty()
+        if (raw.isBlank()) return ""
+        return runCatching { URLDecoder.decode(raw, "UTF-8") }.getOrDefault(raw)
     }
 
     /** Повторяет запрос один раз после переустановки сессии при 401/403/500. */
@@ -339,12 +353,16 @@ class CdzSolveClient private constructor(
                 ?: sessionManager.profileId.toLongOrNull()?.takeIf { it > 0L }
                 ?: jar["obr_id"]?.toLongOrNull()
                 ?: 0L
-            val actor = JsonObject().apply {
+            val rgnCode = runCatching { sessionManager.getActiveRegion().rgn }
+                .getOrNull()
+                ?.takeIf { it > 0 }
+                ?: 77
+            val actorParam = param("actor").takeIf { it.startsWith("{") } ?: JsonObject().apply {
                 addProperty("objectType", "Agent")
-                add("account", JsonObject().apply { addProperty("name", "77:$personId") })
-            }
+                add("account", JsonObject().apply { addProperty("name", "$rgnCode:$personId") })
+            }.toString()
             val body = JsonObject().apply {
-                addProperty("actorParam", actor.toString())
+                addProperty("actorParam", actorParam)
                 addProperty("registrationParam", param("registration"))
                 addProperty(
                     "activityIdParam",
@@ -369,11 +387,25 @@ class CdzSolveClient private constructor(
                 )
             }
             if (!response.isSuccessful) {
-                response.errorBody()?.close()
-                throw CdzSolveException("Не удалось начать попытку (HTTP ${response.code()}).")
+                val errDetail = extractSafeErrorMessage(response.errorBody()?.string().orEmpty())
+                val suffix = if (errDetail.isNotBlank()) " — $errDetail" else ""
+                throw CdzSolveException("Не удалось начать попытку (HTTP ${response.code()})$suffix.")
             }
             JsonParser.parseString(response.body()?.string().orEmpty()).asJsonObject
         }
+
+    private fun extractSafeErrorMessage(raw: String): String {
+        val text = raw.trim()
+        if (text.isBlank()) return ""
+        val parsed = runCatching { JsonParser.parseString(text).asJsonObject }.getOrNull()
+        val msg = parsed?.let { obj ->
+            listOf("message", "error_description", "error", "detail")
+                .firstNotNullOfOrNull { key ->
+                    obj.get(key)?.takeIf { it.isJsonPrimitive }?.asString?.trim()?.takeIf { it.isNotBlank() }
+                }
+        }.orEmpty()
+        return msg.take(140)
+    }
 
     /** Один ответ уходит на сервер только явным действием «Сохранить». */
     suspend fun sendAnswer(taskId: Long, attemptId: Long, answer: JsonObject) =

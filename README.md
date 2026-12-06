@@ -2,11 +2,11 @@
 
 Быстрый, приватный клиент Московской электронной школы и ФГИС «Моя школа» (регион МО и др.) в дизайн-системе Material Design 3 Expressive с нулевым количеством встроенных трекеров.
 
-[![Последний релиз](https://img.shields.io/github/v/release/verysoftermen5637/Mesh-Expressive-V2-1.0.0?label=версия&color=2563EB)](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0/releases/latest)
+[![Последний релиз](https://img.shields.io/github/v/release/verysoftermen5637/Mesh-Expressive-V2?label=версия&color=2563EB)](https://github.com/verysoftermen5637/Mesh-Expressive-V2/releases/latest)
 [![Платформа](https://img.shields.io/badge/Платформа-Android_8.0+-3DDC84.svg)](https://www.android.com/)
 [![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7F52FF.svg)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/Jetpack_Compose-Material3_Expressive-4285F4.svg)](https://developer.android.com/jetpack/compose)
-[![Трекеры](https://img.shields.io/badge/Трекеры-0-00C853.svg)](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0)
+[![Трекеры](https://img.shields.io/badge/Трекеры-0-00C853.svg)](https://github.com/verysoftermen5637/Mesh-Expressive-V2)
 [![Автор](https://img.shields.io/badge/Автор-verysoftermen5637-181717.svg)](https://github.com/verysoftermen5637)
 [![Лицензия](https://img.shields.io/badge/Лицензия-MIT-gray.svg)](LICENSE)
 
@@ -78,10 +78,10 @@
 ## Сборка и установка
 
 ```bash
-git clone https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0.git
-cd Mesh-Expressive-V2-1.0.0
+git clone https://github.com/verysoftermen5637/Mesh-Expressive-V2.git
+cd Mesh-Expressive-V2
 ./gradlew assembleRelease
 ```
 
 Готовый APK находится по пути:
-`app/build/outputs/apk/release/app-release.apk` или в разделе [Releases](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0/releases/latest).
+`app/build/outputs/apk/release/app-release.apk` или в разделе [Releases](https://github.com/verysoftermen5637/Mesh-Expressive-V2/releases/latest).

@@ -90,6 +90,14 @@ class CdzSolveViewModel(
 
     var authLoginUrl by mutableStateOf<String?>(null)
         private set
+    var webFallbackUrl by mutableStateOf<String?>(null)
+        private set
+    var autoOpenWebUrl by mutableStateOf<String?>(null)
+        private set
+
+    fun consumeAutoOpenWebUrl() {
+        autoOpenWebUrl = null
+    }
 
     private var client: CdzSolveClient? = null
     private var fizikonClient: CdzFizikonClient? = null
@@ -119,6 +127,8 @@ class CdzSolveViewModel(
         phase = CdzPhase.Loading
         error = null
         authLoginUrl = null
+        webFallbackUrl = null
+        autoOpenWebUrl = null
         viewModelScope.launch {
             busy = true
             try {
@@ -165,6 +175,8 @@ class CdzSolveViewModel(
                 authLoginUrl = authReq.loginUrl
                 error = authReq.message ?: "Войдите через Госуслуги для запуска ЦДЗ."
             } catch (webOnly: CdzApkproWebOnlyException) {
+                webFallbackUrl = webOnly.externalUrl
+                autoOpenWebUrl = webOnly.externalUrl
                 error = webOnly.message ?: "Откройте это задание во встроенном браузере."
             } catch (failure: Exception) {
                 error = failure.message ?: "Не удалось открыть ЦДЗ нативно."

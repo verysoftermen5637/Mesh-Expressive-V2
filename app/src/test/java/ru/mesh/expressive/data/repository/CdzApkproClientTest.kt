@@ -239,4 +239,33 @@ class CdzApkproClientTest {
         assertTrue("s1" in matchPlan.sourceIds)
         assertTrue("t1" in matchPlan.targetIds)
     }
+
+    @Test
+    fun `CdzSessionBootstrap uses regional schoolBaseUrl and rgn for MO`() {
+        val authUrl = ru.mesh.expressive.data.local.CdzSessionBootstrap.authorizeUrl(
+            state = "st123",
+            schoolBaseUrl = "https://authedu.mosreg.ru",
+            rgn = "50",
+        )
+        assertTrue(authUrl.startsWith("https://authedu.mosreg.ru/v1/oauth/sudir/authorize?"))
+        assertTrue(authUrl.contains("rgn%3D50"))
+
+        val cbUrl = ru.mesh.expressive.data.local.CdzSessionBootstrap.callbackUrl(
+            state = "st123",
+            code = "cd456",
+            rgn = "50",
+        )
+        assertTrue(cbUrl.contains("rgn=50"))
+    }
+
+    @Test
+    fun `effectiveWebViewUserAgent uses desktop UA for uchi tsok external player`() {
+        val phoneUa = "Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"
+        val ua = effectiveWebViewUserAgent(
+            defaultUa = phoneUa,
+            url = "https://uchi.ru/tsok/api/v1/student/lessons/435/player?token=abc",
+            isMoRegion = false,
+        )
+        assertEquals(DESKTOP_WEBVIEW_UA, ua)
+    }
 }

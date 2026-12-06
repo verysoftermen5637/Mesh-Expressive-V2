@@ -38,7 +38,8 @@ internal fun isGosuslugiOrApkproUrl(url: String): Boolean {
         low.contains("gosuslugi.ru/auth-provider") ||
         low.contains("esia.gosuslugi.ru") ||
         low.contains("academy-content.apkpro.ru") ||
-        low.contains("authedu.mosreg.ru")
+        low.contains("authedu.mosreg.ru") ||
+        low.contains("uchi.ru/tsok")
 }
 
 internal fun effectiveWebViewUserAgent(
@@ -93,7 +94,10 @@ class CdzGosuslugiAuthRequiredException(
     val getAccessUrl: String,
 ) : Exception(message)
 
-class CdzApkproWebOnlyException(message: String) : Exception(message)
+class CdzApkproWebOnlyException(
+    message: String,
+    val externalUrl: String? = null,
+) : Exception(message)
 
 /**
  * Нативный клиент ЦДЗ Московской области и ФГИС «Моя школа»:
@@ -503,7 +507,12 @@ class CdzApkproClient private constructor(
             }
 
             if (!apkproUrl.contains("academy-content.apkpro.ru", ignoreCase = true)) {
-                throw CdzApkproWebOnlyException("Ссылка не ведёт в БЦОК: $apkproUrl")
+                val host = runCatching { URI(apkproUrl).host }.getOrNull().orEmpty()
+                val label = if (host.isNotBlank()) " ($host)" else ""
+                throw CdzApkproWebOnlyException(
+                    message = "Интерактивное задание внешнего поставщика ЦОК$label открывается во встроенном браузере.",
+                    externalUrl = apkproUrl,
+                )
             }
 
             val queryParams = parseQueryParams(apkproUrl)
@@ -520,7 +529,8 @@ class CdzApkproClient private constructor(
             val lessonJson = fetchApkproLessonOrTask(httpClient, lessonUid, taskUid, bearerJwt)
             val taskMeta = selectTestTaskMeta(lessonJson, taskUid)
                 ?: throw CdzApkproWebOnlyException(
-                    "Этот материал БЦОК не является тестом. Откройте его во встроенном браузере.",
+                    message = "Этот материал БЦОК не является тестом. Откройте его во встроенном браузере.",
+                    externalUrl = apkproUrl,
                 )
 
             val taskNumber = taskMeta.optString("number").trim().ifBlank {
