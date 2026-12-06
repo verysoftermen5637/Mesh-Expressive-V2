@@ -307,7 +307,7 @@ internal fun CdzAiAssistantSheetContent(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 AiSheetSegmentItem(
                     index = 0,
-                    count = 2,
+                    count = 3,
                     icon = Icons.Rounded.Description,
                     title = "Обычный промпт (решу сам)",
                     subtitle = "Читаемый текст всех заданий и вариантов для самостоятельного ввода",
@@ -317,13 +317,23 @@ internal fun CdzAiAssistantSheetContent(
                 )
                 AiSheetSegmentItem(
                     index = 1,
-                    count = 2,
+                    count = 3,
                     icon = Icons.Rounded.AutoAwesome,
                     title = "Промпт со скриптом для нейронки",
                     subtitle = "Скопирует задания с JSON-схемой для автозаполнения в блоке ниже",
                     highlighted = true,
                     enabled = !preparingImages,
                     onClick = { onExport(CdzPromptMode.SCRIPT, CdzImageDestination.TEXT_ONLY) },
+                )
+                AiSheetSegmentItem(
+                    index = 2,
+                    count = 3,
+                    icon = Icons.Rounded.Description,
+                    title = "Скачать PDF (всё ЦДЗ + аудио)",
+                    subtitle = "Сохранит полный PDF в Загрузки/MeshExpressive и аудиофайлы рядом",
+                    highlighted = false,
+                    enabled = !preparingImages,
+                    onClick = { onExport(promptMode, CdzImageDestination.PDF_FULL) },
                 )
             }
         } else {
@@ -367,7 +377,23 @@ internal fun CdzAiAssistantSheetContent(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 AiSheetSegmentItem(
                     index = 0,
-                    count = 3,
+                    count = 4,
+                    icon = Icons.Rounded.Description,
+                    title = "Скачать PDF (всё ЦДЗ: фото + аудио)",
+                    subtitle = if (imagesReady) {
+                        "Единый PDF со всеми заданиями, фото ($preparedImagesCount шт.) и аудио"
+                    } else if (preparingImages) {
+                        "Ожидание загрузки изображений..."
+                    } else {
+                        "Полный PDF всех заданий и ссылок в Загрузки/MeshExpressive"
+                    },
+                    highlighted = true,
+                    enabled = !preparingImages,
+                    onClick = { onExport(promptMode, CdzImageDestination.PDF_FULL) },
+                )
+                AiSheetSegmentItem(
+                    index = 1,
+                    count = 4,
                     icon = Icons.Rounded.PhotoLibrary,
                     title = "В галерею + промпт в буфер",
                     subtitle = if (imagesReady) {
@@ -375,15 +401,15 @@ internal fun CdzAiAssistantSheetContent(
                     } else if (preparingImages) {
                         "Ожидание загрузки изображений..."
                     } else {
-                        "Фото не удалось скачать — используйте только текст"
+                        "Фото не удалось скачать — используйте PDF или текст"
                     },
-                    highlighted = true,
+                    highlighted = false,
                     enabled = imagesReady,
                     onClick = { onExport(promptMode, CdzImageDestination.GALLERY_AND_TEXT) },
                 )
                 AiSheetSegmentItem(
-                    index = 1,
-                    count = 3,
+                    index = 2,
+                    count = 4,
                     icon = Icons.Rounded.ContentCopy,
                     title = "В историю буфера (Gboard)",
                     subtitle = "Фото по очереди в буфер обмена, затем текст промпта",
@@ -392,8 +418,8 @@ internal fun CdzAiAssistantSheetContent(
                     onClick = { onExport(promptMode, CdzImageDestination.CLIPBOARD_HISTORY) },
                 )
                 AiSheetSegmentItem(
-                    index = 2,
-                    count = 3,
+                    index = 3,
+                    count = 4,
                     icon = Icons.Rounded.Description,
                     title = "Только текст промпта",
                     subtitle = "Без сохранения картинок, со ссылками на фото внутри текста",

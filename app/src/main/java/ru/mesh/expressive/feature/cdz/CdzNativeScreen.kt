@@ -418,6 +418,7 @@ fun CdzNativeScreen(
                             mode = mode,
                             assets = aiPreparedAssets,
                             destination = destination,
+                            pageUrl = pageUrl,
                         )
                         aiExportFeedback = status
                         Toast.makeText(context, status, Toast.LENGTH_SHORT).show()

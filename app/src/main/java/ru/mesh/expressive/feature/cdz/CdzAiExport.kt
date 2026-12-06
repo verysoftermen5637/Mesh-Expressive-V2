@@ -16,6 +16,7 @@ internal enum class CdzImageDestination {
     GALLERY_AND_TEXT,
     CLIPBOARD_HISTORY,
     TEXT_ONLY,
+    PDF_FULL,
 }
 
 internal data class CdzAiPreparedState(
@@ -66,6 +67,7 @@ internal suspend fun performCdzAiExport(
     mode: CdzPromptMode,
     assets: CdzAiPreparedState?,
     destination: CdzImageDestination,
+    pageUrl: String = CdzSolveClient.BASE,
 ): String {
     val extracted = assets?.extracted ?: collectCdzImages(tasks)
     val prepared = assets?.preparedImages.orEmpty()
@@ -93,6 +95,27 @@ internal suspend fun performCdzAiExport(
     val modeLabel = if (mode == CdzPromptMode.SCRIPT) "Промпт со скриптом" else "Обычный промпт"
 
     return when {
+        destination == CdzImageDestination.PDF_FULL -> {
+            val mediaAttachments = collectCdzAudioAndMedia(tasks)
+            val pdfResult = exportCdzToPdfAndMedia(
+                context = context,
+                title = title,
+                formattedText = promptText,
+                preparedImages = prepared,
+                mediaAttachments = mediaAttachments,
+                refererUrl = pageUrl,
+            )
+            withContext(Dispatchers.Main) {
+                copyPlainText(context, promptText)
+                shareOrOpenCdzPdf(context, pdfResult.shareUri, title)
+            }
+            buildString {
+                append("PDF готов: ${pdfResult.pdfFileName}")
+                if (pdfResult.imagesEmbedded > 0) append(" • фото: ${pdfResult.imagesEmbedded}")
+                if (pdfResult.audioTotal > 0) append(" • аудио: ${pdfResult.audioSaved}/${pdfResult.audioTotal}")
+                if (pdfResult.savedToDownloads) append(" (Загрузки/MeshExpressive)")
+            }
+        }
         prepared.isEmpty() || destination == CdzImageDestination.TEXT_ONLY -> {
             withContext(Dispatchers.Main) {
                 copyPlainText(context, promptText)

@@ -575,8 +575,37 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
             pendingCdzExport?.let { exportData ->
                 CdzImageDestinationSheet(
                     imagesCount = exportData.preparedImages.size,
+                    mediaCount = exportData.mediaAttachments.size,
                     taskCount = exportData.taskCount,
                     onDismiss = { pendingCdzExport = null },
+                    onSavePdf = {
+                        pendingCdzExport = null
+                        coroutineScope.launch {
+                            Toast.makeText(context, "Собираем PDF...", Toast.LENGTH_SHORT).show()
+                            val resolvedPdfTitle = exportData.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
+                            val pdfResult = ru.mesh.expressive.feature.cdz.exportCdzToPdfAndMedia(
+                                context = context,
+                                title = resolvedPdfTitle,
+                                formattedText = exportData.formattedText,
+                                preparedImages = exportData.preparedImages,
+                                mediaAttachments = exportData.mediaAttachments,
+                                refererUrl = exportData.pageUrl.ifBlank { targetUrl },
+                            )
+                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                            clipboard.setPrimaryClip(ClipData.newPlainText("ЦДЗ задания", exportData.formattedText))
+                            val msg = buildString {
+                                append("PDF сохранён: ${pdfResult.pdfFileName}")
+                                if (pdfResult.imagesEmbedded > 0) append(" • фото: ${pdfResult.imagesEmbedded}")
+                                if (pdfResult.audioTotal > 0) append(" • аудио: ${pdfResult.audioSaved}/${pdfResult.audioTotal}")
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                            ru.mesh.expressive.feature.cdz.shareOrOpenCdzPdf(
+                                context = context,
+                                shareUri = pdfResult.shareUri,
+                                title = resolvedPdfTitle,
+                            )
+                        }
+                    },
                     onSaveToGallery = {
                         pendingCdzExport = null
                         coroutineScope.launch {
@@ -664,7 +693,10 @@ internal data class PendingCdzExportData(
     val formattedText: String,
     val taskCount: Int,
     val preparedImages: List<PreparedCdzImage>,
-    val failedCount: Int
+    val failedCount: Int,
+    val title: String = "",
+    val pageUrl: String = "",
+    val mediaAttachments: List<ru.mesh.expressive.feature.cdz.CdzMediaAttachment> = emptyList(),
 )
 
 private val cdzImageOkHttpClient: OkHttpClient by lazy {
@@ -726,35 +758,37 @@ private suspend fun handleCdzExtractedPayload(
     )
     val taskCount = tasksArr?.length() ?: 0
     val failedCount = imagePrepResult.failedLinks.size
-
-    if (preparedImages.isNotEmpty()) {
-        withContext(Dispatchers.Main) {
-            onShowDestinationSheet(
-                PendingCdzExportData(
-                    formattedText = formattedText,
-                    taskCount = taskCount,
-                    preparedImages = preparedImages,
-                    failedCount = failedCount
-                )
-            )
+    val mediaArr = root.optJSONArray("media")
+    val mediaAttachments = buildList {
+        if (mediaArr != null) {
+            for (i in 0 until mediaArr.length()) {
+                val m = mediaArr.optJSONObject(i) ?: continue
+                val mUrl = m.optString("url").trim()
+                if (mUrl.startsWith("http://") || mUrl.startsWith("https://")) {
+                    add(
+                        ru.mesh.expressive.feature.cdz.CdzMediaAttachment(
+                            url = mUrl,
+                            type = m.optString("type", "audio").ifBlank { "audio" },
+                            label = m.optString("label", "Медиа ${i + 1}").ifBlank { "Медиа ${i + 1}" },
+                        ),
+                    )
+                }
+            }
         }
-        return
     }
 
     withContext(Dispatchers.Main) {
-        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        clipboard.setPrimaryClip(ClipData.newPlainText("ЦДЗ задания", formattedText))
-
-        val toastMsg = when {
-            failedCount > 0 && taskCount > 0 ->
-                "Скопировано заданий: $taskCount (фото не скачались: $failedCount, ссылки в тексте)"
-            taskCount > 0 ->
-                "Скопировано заданий: $taskCount и промпт"
-            else ->
-                "Текст заданий и промпт скопированы"
-        }
-        val toastDuration = if (failedCount > 0) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-        Toast.makeText(context, toastMsg, toastDuration).show()
+        onShowDestinationSheet(
+            PendingCdzExportData(
+                formattedText = formattedText,
+                taskCount = taskCount,
+                preparedImages = preparedImages,
+                failedCount = failedCount,
+                title = title,
+                pageUrl = pageUrl,
+                mediaAttachments = mediaAttachments,
+            )
+        )
     }
 }
 
@@ -831,8 +865,10 @@ internal fun saveCdzImagesToGallery(
 @Composable
 internal fun CdzImageDestinationSheet(
     imagesCount: Int,
+    mediaCount: Int = 0,
     taskCount: Int,
     onDismiss: () -> Unit,
+    onSavePdf: () -> Unit,
     onSaveToGallery: () -> Unit,
     onCopyToClipboardHistory: () -> Unit,
     onCopyTextOnly: () -> Unit
@@ -877,7 +913,9 @@ internal fun CdzImageDestinationSheet(
                 }
                 CdzImageDestinationSheetContent(
                     imagesCount = imagesCount,
+                    mediaCount = mediaCount,
                     taskCount = taskCount,
+                    onSavePdf = onSavePdf,
                     onSaveToGallery = onSaveToGallery,
                     onCopyToClipboardHistory = onCopyToClipboardHistory,
                     onCopyTextOnly = onCopyTextOnly
@@ -890,7 +928,9 @@ internal fun CdzImageDestinationSheet(
 @Composable
 private fun CdzImageDestinationSheetContent(
     imagesCount: Int,
+    mediaCount: Int = 0,
     taskCount: Int,
+    onSavePdf: () -> Unit = {},
     onSaveToGallery: () -> Unit,
     onCopyToClipboardHistory: () -> Unit,
     onCopyTextOnly: () -> Unit
@@ -924,16 +964,17 @@ private fun CdzImageDestinationSheetContent(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Фотографии в ЦДЗ ($imagesCount шт.)",
+                    text = "Экспорт заданий ЦДЗ",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
-                    text = if (taskCount > 0) {
-                        "Найдено заданий: $taskCount. Выберите, куда сохранить картинки"
-                    } else {
-                        "Выберите, куда сохранить картинки для промпта"
+                    text = buildString {
+                        if (taskCount > 0) append("Заданий: $taskCount")
+                        else append("Текст страницы готов")
+                        if (imagesCount > 0) append(" • фото: $imagesCount")
+                        if (mediaCount > 0) append(" • аудио/медиа: $mediaCount")
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -943,31 +984,44 @@ private fun CdzImageDestinationSheetContent(
 
         Spacer(modifier = Modifier.height(18.dp))
 
+        val hasImgs = imagesCount > 0
+        val segCount = if (hasImgs) 4 else 2
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             CdzDestinationSegmentItem(
                 index = 0,
-                count = 3,
-                icon = Icons.Rounded.PhotoLibrary,
-                title = "Сохранить в галерею + текст в буфер",
-                subtitle = "Фото в Pictures/MeshExpressive, удобно для любых нейросетей",
-                highlighted = true,
-                onClick = onSaveToGallery
-            )
-            CdzDestinationSegmentItem(
-                index = 1,
-                count = 3,
-                icon = Icons.Rounded.ContentCopy,
-                title = "В историю буфера обмена (Gboard)",
-                subtitle = "Фото по очереди в буфер, затем текст задания",
-                highlighted = false,
-                onClick = onCopyToClipboardHistory
-            )
-            CdzDestinationSegmentItem(
-                index = 2,
-                count = 3,
+                count = segCount,
                 icon = Icons.Rounded.Description,
+                title = "Скачать PDF (всё ЦДЗ: фото + аудио)",
+                subtitle = "Единый PDF со всеми заданиями и фото в Downloads/MeshExpressive (+ аудиофайлы)",
+                highlighted = true,
+                onClick = onSavePdf
+            )
+            if (hasImgs) {
+                CdzDestinationSegmentItem(
+                    index = 1,
+                    count = segCount,
+                    icon = Icons.Rounded.PhotoLibrary,
+                    title = "Сохранить в галерею + текст в буфер",
+                    subtitle = "Фото в Pictures/MeshExpressive, удобно для любых нейросетей",
+                    highlighted = false,
+                    onClick = onSaveToGallery
+                )
+                CdzDestinationSegmentItem(
+                    index = 2,
+                    count = segCount,
+                    icon = Icons.Rounded.ContentCopy,
+                    title = "В историю буфера обмена (Gboard)",
+                    subtitle = "Фото по очереди в буфер, затем текст задания",
+                    highlighted = false,
+                    onClick = onCopyToClipboardHistory
+                )
+            }
+            CdzDestinationSegmentItem(
+                index = segCount - 1,
+                count = segCount,
+                icon = Icons.Rounded.ContentCopy,
                 title = "Скопировать только текст",
-                subtitle = "Без сохранения картинок на устройство",
+                subtitle = "Без сохранения картинок и PDF на устройство",
                 highlighted = false,
                 onClick = onCopyTextOnly
             )
@@ -2466,6 +2520,40 @@ private fun buildCdzExtractionJs(nonce: String): String {
                 return parts.join('\n\n').trim();
             }
 
+            var mediaRegistry = [];
+            var mediaSeen = {};
+            function addMediaItem(rawUrl, mType, label) {
+                var abs = resolveUrl(rawUrl);
+                if (!abs || (abs.indexOf('http://') !== 0 && abs.indexOf('https://') !== 0)) return;
+                if (mediaSeen[abs]) return;
+                mediaSeen[abs] = true;
+                mediaRegistry.push({ url: abs, type: mType || 'audio', label: label || ('Медиа ' + (mediaRegistry.length + 1)) });
+            }
+            for (var md = 0; md < docs.length; md++) {
+                try {
+                    var audios = collectDeepNodes(docs[md], 'audio, video');
+                    for (var ai = 0; ai < audios.length; ai++) {
+                        var el = audios[ai];
+                        var mType = (el.tagName || '').toLowerCase() === 'video' ? 'video' : 'audio';
+                        var directSrc = el.currentSrc || el.getAttribute('src') || '';
+                        if (directSrc) addMediaItem(directSrc, mType, (el.getAttribute('title') || el.getAttribute('aria-label') || (mType === 'audio' ? 'Аудиозапись' : 'Видео')));
+                        var sources = el.querySelectorAll ? el.querySelectorAll('source[src]') : [];
+                        for (var si = 0; si < sources.length; si++) {
+                            addMediaItem(sources[si].getAttribute('src'), mType, (el.getAttribute('title') || (mType === 'audio' ? 'Аудиозапись' : 'Видео')));
+                        }
+                    }
+                    var links = collectDeepNodes(docs[md], 'a[href]');
+                    for (var li = 0; li < links.length; li++) {
+                        var href = links[li].getAttribute('href') || '';
+                        if (/\.(mp3|wav|ogg|m4a|aac|mp4|pdf)(\?|#|$)/i.test(href)) {
+                            var ext = (href.match(/\.(mp3|wav|ogg|m4a|aac|mp4|pdf)/i) || ['', 'file'])[1].toLowerCase();
+                            var lt = (ext === 'mp4') ? 'video' : (ext === 'pdf' ? 'file' : 'audio');
+                            addMediaItem(href, lt, (links[li].innerText || links[li].textContent || '').trim() || ('Файл .' + ext));
+                        }
+                    }
+                } catch (e) {}
+            }
+
             function fetchImageAsDataUrl(url) {
                 var ctrl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
                 var timer = ctrl ? setTimeout(function() { try { ctrl.abort(); } catch (e) {} }, 5000) : null;
@@ -2517,6 +2605,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     source: source,
                     tasks: tasks,
                     images: resolvedImages,
+                    media: mediaRegistry,
                     rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {
@@ -2529,6 +2618,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     source: source,
                     tasks: tasks,
                     images: limitedImages.map(function(e) { return { url: e.url, dataUrl: '', tag: e.tag, tasks: e.tasks }; }),
+                    media: mediaRegistry,
                     rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {

@@ -268,4 +268,38 @@ class CdzApkproClientTest {
         )
         assertEquals(DESKTOP_WEBVIEW_UA, ua)
     }
+
+    @Test
+    fun `CdzPdfExporter sanitizes filenames and collects audio and video attachments`() {
+        assertEquals(
+            "Алгебра_Тест_1_МО",
+            ru.mesh.expressive.feature.cdz.sanitizePdfFileName("Алгебра: Тест №1 / МО?"),
+        )
+        val task = ru.mesh.expressive.feature.cdz.CdzTask(
+            id = 1L,
+            group = 0,
+            order = 1,
+            type = "answer/single",
+            question = JSONArray()
+                .put(
+                    JSONObject()
+                        .put("type", "content/atomic")
+                        .put("atomic_type", "audio")
+                        .put("url", "https://cdn.example.org/listening_1.mp3")
+                        .put("description", "Аудирование"),
+                )
+                .put(
+                    JSONObject()
+                        .put("type", "content/text")
+                        .put("text", "См. также https://cdn.example.org/extra.wav"),
+                ),
+            answer = JSONObject(),
+            serverAnswer = null,
+        )
+        val media = ru.mesh.expressive.feature.cdz.collectCdzAudioAndMedia(listOf(task))
+        assertEquals(2, media.size)
+        assertEquals("audio", media[0].type)
+        assertEquals("https://cdn.example.org/listening_1.mp3", media[0].url)
+        assertEquals("https://cdn.example.org/extra.wav", media[1].url)
+    }
 }
