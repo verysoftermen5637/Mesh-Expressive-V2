@@ -441,11 +441,14 @@ fun MeshMainApp(
         val icon: ImageVector
     )
 
-    val schoolServices = remember {
+    val currentRegion = ru.mesh.expressive.data.remote.RegionRegistry.currentRegion
+    val isRegionalMo = currentRegion.isRegionalFgisMesh
+
+    val schoolServices = remember(isRegionalMo) {
         listOf(
             DrawerEntry(MainTab.MEALS, "Питание «Москвёнок»", Icons.Rounded.Restaurant),
             DrawerEntry(MainTab.MOSKVENOK, "Карта «Москвёнок»", Icons.Rounded.Badge),
-            DrawerEntry(MainTab.ATTENDANCE, "Посещаемость и ЕМИАС", Icons.Rounded.CheckCircle),
+            DrawerEntry(MainTab.ATTENDANCE, if (isRegionalMo) "Посещаемость" else "Посещаемость и ЕМИАС", Icons.Rounded.CheckCircle),
             DrawerEntry(MainTab.CLASSMATES, "Мой класс", Icons.Rounded.Groups),
             DrawerEntry(MainTab.CIRCLES, "Кружки и секции", Icons.Rounded.Explore),
             DrawerEntry(MainTab.SOFT_SKILLS, "Учебные навыки", Icons.Rounded.Psychology),
@@ -463,36 +466,50 @@ fun MeshMainApp(
 
     val achievementServices = remember {
         listOf(
-            DrawerEntry(MainTab.PORTFOLIO, "Портфолио и Экзамены", Icons.Rounded.MilitaryTech),
+            DrawerEntry(MainTab.MO_HUB, "Центр МО", Icons.Rounded.Explore),
             DrawerEntry(MainTab.VZLET_OLYMPIADS, "Олимпиады Взлёт", Icons.Rounded.EmojiEvents),
+            DrawerEntry(MainTab.PORTFOLIO, "Портфолио и Экзамены", Icons.Rounded.MilitaryTech),
             DrawerEntry(MainTab.GIFTS, "Подарки и Звёзды", Icons.Rounded.CardGiftcard),
             DrawerEntry(MainTab.RATING, "Рейтинг успеваемости", Icons.Rounded.EmojiEvents)
         )
     }
 
-    val systemServices = remember(viewModel.isLoggedIn) {
+    val systemServices = remember(viewModel.isLoggedIn, isRegionalMo) {
         listOf(
             DrawerEntry(MainTab.SETTINGS, "Настройки", Icons.Rounded.Settings),
-            DrawerEntry(MainTab.AUTH, if (viewModel.isLoggedIn) "Сменить аккаунт" else "Вход mos.ru", Icons.Rounded.AccountCircle)
+            DrawerEntry(
+                MainTab.AUTH,
+                when {
+                    viewModel.isLoggedIn -> "Сменить аккаунт"
+                    isRegionalMo -> "Вход Моя школа МО"
+                    else -> "Вход mos.ru"
+                },
+                Icons.Rounded.AccountCircle,
+            )
         )
     }
 
-    val isGosuslugiProvider = ru.mesh.expressive.data.remote.RegionRegistry.currentRegion.isGosuslugiProvider
+    val isGosuslugiProvider = currentRegion.isGosuslugiProvider
 
     val filteredCollegeServices = remember(collegeServices, drawerVisibleTabs, isCollegeRegion) {
         if (isCollegeRegion) collegeServices.filter { it.tab in drawerVisibleTabs } else emptyList()
     }
-    val filteredSchoolServices = remember(schoolServices, drawerVisibleTabs, isGosuslugiProvider, eventsFeedPlacement) {
+    val filteredSchoolServices = remember(schoolServices, drawerVisibleTabs, currentRegion, eventsFeedPlacement) {
         schoolServices.filter { entry ->
-            if (entry.tab == MainTab.EVENTS_FEED) {
-                eventsFeedPlacement == "DRAWER" && !isGosuslugiProvider
+            if (!ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(entry.tab, currentRegion)) {
+                false
+            } else if (entry.tab == MainTab.EVENTS_FEED) {
+                eventsFeedPlacement == "DRAWER"
             } else {
-                entry.tab in drawerVisibleTabs && !((entry.tab == MainTab.SOFT_SKILLS || entry.tab == MainTab.CIRCLES || entry.tab == MainTab.WORKBOOK) && isGosuslugiProvider)
+                entry.tab in drawerVisibleTabs
             }
         }
     }
-    val filteredAchievementServices = remember(achievementServices, drawerVisibleTabs) {
-        achievementServices.filter { it.tab == MainTab.VZLET_OLYMPIADS || it.tab in drawerVisibleTabs }
+    val filteredAchievementServices = remember(achievementServices, drawerVisibleTabs, currentRegion) {
+        achievementServices.filter { entry ->
+            ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(entry.tab, currentRegion) &&
+                (entry.tab == MainTab.VZLET_OLYMPIADS || entry.tab == MainTab.MO_HUB || entry.tab in drawerVisibleTabs)
+        }
     }
     val filteredSystemServices = remember(systemServices, drawerVisibleTabs) {
         systemServices.filter { it.tab == MainTab.AUTH || it.tab == MainTab.SETTINGS || it.tab in drawerVisibleTabs }
@@ -1035,13 +1052,14 @@ fun MeshMainApp(
                             title = {
                                 Text(
                                     text = when (currentTab) {
-                                        MainTab.DASHBOARD -> "Дневник МЭШ"
+                                        MainTab.DASHBOARD -> if (isRegionalMo) "Моя школа МО" else "Дневник МЭШ"
                                         MainTab.SCHEDULE -> "Расписание"
                                         MainTab.HOMEWORK -> "Задания"
                                         MainTab.MARKS -> "Оценки"
                                         MainTab.EXAMS -> "Портфолио и Экзамены"
                                         MainTab.PORTFOLIO -> "Портфолио и Экзамены"
                                         MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
+                                        MainTab.MO_HUB -> "Центр МО"
                                         MainTab.GIFTS -> "Подарки и Звезды"
                                         MainTab.CLASSMATES -> "Мой класс"
                                         MainTab.CIRCLES -> "Кружки и секции"
@@ -1271,6 +1289,7 @@ fun MeshMainApp(
                             MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
                             MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
                             MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
+                            MainTab.MO_HUB -> ru.mesh.expressive.feature.mo.MoHubScreen(viewModel = viewModel)
                             MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
                             MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
                             MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)
@@ -1313,6 +1332,7 @@ fun MeshMainApp(
                             MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
                             MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
                             MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
+                            MainTab.MO_HUB -> ru.mesh.expressive.feature.mo.MoHubScreen(viewModel = viewModel)
                             MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
                             MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
                             MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)
@@ -1686,12 +1706,10 @@ fun MeshMainApp(
         }
 
         if (showDockTabsDialog) {
-            val allAvailableTabs = remember(isGosuslugiProvider, isCollegeRegion) {
+            val allAvailableTabs = remember(currentRegion) {
                 MainTab.entries.filter {
                     it != MainTab.AUTH &&
-                        !(it == MainTab.SOFT_SKILLS && isGosuslugiProvider) &&
-                        !(it == MainTab.WORKBOOK && isGosuslugiProvider) &&
-                        (isCollegeRegion || (it != MainTab.GRADEBOOK && it != MainTab.STUDENT_CARD))
+                        ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(it, currentRegion)
                 }
             }
             ru.mesh.expressive.ui.components.DockTabsEditorDialog(
@@ -1712,12 +1730,12 @@ fun MeshMainApp(
         }
 
         if (showDrawerVisibilityDialog) {
-            val allDrawerTabs = remember(isGosuslugiProvider, isCollegeRegion) {
+            val allDrawerTabs = remember(currentRegion, isGosuslugiProvider, isCollegeRegion) {
                 ru.mesh.expressive.ui.components.buildAllDrawerTabs(
                     isCollegeRegion = isCollegeRegion,
                     isGosuslugiProvider = isGosuslugiProvider,
-                    includeMoskvenok = true
-                )
+                    includeMoskvenok = !isRegionalMo,
+                ).filter { ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(it, currentRegion) }
             }
             ru.mesh.expressive.ui.components.DrawerVisibilityDialog(
                 visibleTabs = drawerVisibleTabs,
@@ -1743,6 +1761,7 @@ private fun tabTitle(tab: MainTab): String = when (tab) {
     MainTab.EXAMS -> "Портфолио и Экзамены"
     MainTab.PORTFOLIO -> "Портфолио и Экзамены"
     MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
+    MainTab.MO_HUB -> "Центр МО"
     MainTab.GIFTS -> "Звезды и подарки"
     MainTab.CLASSMATES -> "Мой класс"
     MainTab.CIRCLES -> "Кружки и секции"
@@ -1777,6 +1796,7 @@ private fun TabScreenContent(
         MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
         MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
         MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
+        MainTab.MO_HUB -> ru.mesh.expressive.feature.mo.MoHubScreen(viewModel = viewModel)
         MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
         MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
         MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)

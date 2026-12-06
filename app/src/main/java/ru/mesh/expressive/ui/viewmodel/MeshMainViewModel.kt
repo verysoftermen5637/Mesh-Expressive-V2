@@ -42,7 +42,7 @@ import ru.mesh.expressive.data.repository.MoskvenokRepository
 import ru.mesh.expressive.data.repository.MoskvenokUiState
 
 enum class MainTab {
-    DASHBOARD, SCHEDULE, HOMEWORK, MARKS, EXAMS, GIFTS, RATING, CLASSMATES, CIRCLES, SOFT_SKILLS, WORKBOOK, ATTENDANCE, MEALS, MOSKVENOK, PORTFOLIO, VZLET_OLYMPIADS, GRADEBOOK, STUDENT_CARD, EVENTS_FEED, SETTINGS, AUTH
+    DASHBOARD, SCHEDULE, HOMEWORK, MARKS, EXAMS, GIFTS, RATING, CLASSMATES, CIRCLES, SOFT_SKILLS, WORKBOOK, ATTENDANCE, MEALS, MOSKVENOK, PORTFOLIO, VZLET_OLYMPIADS, MO_HUB, GRADEBOOK, STUDENT_CARD, EVENTS_FEED, SETTINGS, AUTH
 }
 
 data class CdzSolveLaunch(
@@ -1135,6 +1135,11 @@ class MeshMainViewModel(
             )
             return
         }
+        val activeRegion = runCatching { sessionManager.getActiveRegion() }
+            .getOrDefault(ru.mesh.expressive.data.remote.RegionRegistry.currentRegion)
+        if (!ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(tab, activeRegion)) {
+            return
+        }
         if (!isCollegeRegion.value && (tab == MainTab.GRADEBOOK || tab == MainTab.STUDENT_CARD)) {
             return
         }
@@ -1823,15 +1828,21 @@ class MeshMainViewModel(
             Triple(MainTab.MOSKVENOK, "Москвёнок", "Карта, QR, проход в школу, id.mos.ru"),
             Triple(MainTab.PORTFOLIO, "Портфолио", "Достижения, грамоты, олимпиады"),
             Triple(MainTab.VZLET_OLYMPIADS, "Олимпиады Взлёт", "Взлёт, ВсОШ, Подмосковная олимпиада, задания онлайн, mo.olymponline.ru"),
+            Triple(MainTab.MO_HUB, "Центр МО", "Московская область, БЦОК, Учи.ру, Взлёт, архив PDF, калькулятор, таймер, заметки, диагностика"),
             Triple(MainTab.SETTINGS, "Настройки", "Оформление, тема, профиль, обои")
         ).let { base ->
-            if (isCollegeRegion.value) {
+            val activeReg = runCatching { sessionManager.getActiveRegion() }
+                .getOrDefault(ru.mesh.expressive.data.remote.RegionRegistry.currentRegion)
+            val withCollege = if (isCollegeRegion.value) {
                 base + listOf(
                     Triple(MainTab.GRADEBOOK, "Зачетная книжка", "Зачётка, экзамены, зачеты, курсовые, практика, ГИА"),
                     Triple(MainTab.STUDENT_CARD, "Студенческий билет", "Студенческий, QR-код, льготы, скидки")
                 )
             } else {
                 base
+            }
+            withCollege.filter { (tab, _, _) ->
+                ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(tab, activeReg)
             }
         }
         val isGosuslugiProvider = ru.mesh.expressive.data.remote.RegionRegistry.currentRegion.isGosuslugiProvider
@@ -2120,6 +2131,7 @@ class MeshMainViewModel(
             MainTab.WORKBOOK,
             MainTab.PORTFOLIO,
             MainTab.VZLET_OLYMPIADS,
+            MainTab.MO_HUB,
             MainTab.GIFTS,
             MainTab.RATING,
             MainTab.GRADEBOOK,

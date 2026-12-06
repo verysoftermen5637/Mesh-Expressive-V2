@@ -302,4 +302,31 @@ class CdzApkproClientTest {
         assertEquals("https://cdn.example.org/listening_1.mp3", media[0].url)
         assertEquals("https://cdn.example.org/extra.wav", media[1].url)
     }
+
+    @Test
+    fun `MoRegionFeatures hides Moscow-only tabs in MO and classifies CDZ providers`() {
+        val mo = ru.mesh.expressive.data.remote.RegionRegistry.findById(50)
+        val moscow = ru.mesh.expressive.data.remote.RegionRegistry.findById(
+            ru.mesh.expressive.data.remote.RegionRegistry.REGION_MOSCOW,
+        )
+
+        // В МО вырезаны чисто московские и колледжные вкладки
+        assertFalse(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.MEALS, mo))
+        assertFalse(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.MOSKVENOK, mo))
+        assertFalse(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.GIFTS, mo))
+        assertFalse(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.SOFT_SKILLS, mo))
+        assertFalse(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.WORKBOOK, mo))
+        assertTrue(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.MO_HUB, mo))
+        assertTrue(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.VZLET_OLYMPIADS, mo))
+        assertTrue(ru.mesh.expressive.feature.mo.MoRegionFeatures.isTabAllowedForRegion(ru.mesh.expressive.ui.viewmodel.MainTab.MOSKVENOK, moscow))
+
+        // Классификатор ЦДЗ МО
+        assertEquals("Учи.ру", ru.mesh.expressive.feature.mo.MoRegionFeatures.classifyMoCdzProvider("https://uchi.ru/tsok/api/v1/student/lessons/435/player"))
+        assertEquals("БЦОК", ru.mesh.expressive.feature.mo.MoRegionFeatures.classifyMoCdzProvider("https://academy-content.apkpro.ru/lesson/1"))
+        assertEquals("Олимпиады Взлёт", ru.mesh.expressive.feature.mo.MoRegionFeatures.classifyMoCdzProvider("https://mo.olymponline.ru/"))
+
+        // Калькулятор целевой оценки МО
+        assertEquals(0, ru.mesh.expressive.feature.mo.MoRegionFeatures.calculateGradesNeeded(4.6, 10, 4.5, 5))
+        assertEquals(5, ru.mesh.expressive.feature.mo.MoRegionFeatures.calculateGradesNeeded(4.2, 8, 4.5, 5))
+    }
 }

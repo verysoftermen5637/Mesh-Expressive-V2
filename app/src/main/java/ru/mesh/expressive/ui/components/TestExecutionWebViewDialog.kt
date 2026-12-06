@@ -87,6 +87,7 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
         val coroutineScope = rememberCoroutineScope()
         val pendingNonceRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
         var pendingCdzExport by remember { mutableStateOf<PendingCdzExportData?>(null) }
+        var capturedStepPages by remember(targetUrl) { mutableStateOf<List<PreparedCdzImage>>(emptyList()) }
 
         DisposableEffect(targetUrl, webViewInstanceKey) {
             onDispose {
@@ -137,7 +138,54 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                     contentDescription = if (isCdzDarkTheme) "Светлая тема ЦДЗ" else "Тёмная тема ЦДЗ"
                                 )
                             }
-                            ExpressiveIconButton(tooltipText = "Копировать задания для ИИ", onClick = {
+                            ExpressiveIconButton(
+                                tooltipText = if (capturedStepPages.isEmpty()) {
+                                    "Снять кадр шага в PDF"
+                                } else {
+                                    "Снять кадр шага в PDF (снято: ${capturedStepPages.size})"
+                                },
+                                onClick = {
+                                    val wv = webViewRef ?: return@ExpressiveIconButton
+                                    coroutineScope.launch {
+                                        val shot = captureWebViewToPreparedImage(context, wv, capturedStepPages.size + 1)
+                                        if (shot != null) {
+                                            capturedStepPages = capturedStepPages + shot
+                                            Toast.makeText(
+                                                context,
+                                                "Кадр шага ${capturedStepPages.size} добавлен в PDF (нажмите ИИ -> Скачать PDF)",
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                        } else {
+                                            Toast.makeText(context, "Не удалось снять кадр страницы", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.PhotoLibrary,
+                                        contentDescription = "Снять кадр шага в PDF",
+                                    )
+                                    if (capturedStepPages.isNotEmpty()) {
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .size(16.dp),
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = capturedStepPages.size.toString(),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimary,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            ExpressiveIconButton(tooltipText = "Копировать задания для ИИ / PDF", onClick = {
                                 val wv = webViewRef ?: return@ExpressiveIconButton
                                 val nonce = UUID.randomUUID().toString()
                                 pendingNonceRef.set(nonce)
@@ -155,7 +203,8 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                             }
                             ExpressiveIconButton(tooltipText = "В браузере", onClick = {
                                 try {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl))
+                                    val openUrl = webViewRef?.url?.takeIf { it.startsWith("http") } ?: targetUrl
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
                                     context.startActivity(intent)
                                 } catch (_: Exception) {}
                             }) {
@@ -239,6 +288,8 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                                     rawPayloadJson = payloadJson,
                                                     fallbackTitle = activeTitle.orEmpty(),
                                                     fallbackUrl = targetUrl,
+                                                    webViewRef = webViewRef,
+                                                    extraStepCaptures = capturedStepPages,
                                                     onShowDestinationSheet = { exportData ->
                                                         pendingCdzExport = exportData
                                                     }
@@ -580,6 +631,7 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                     onDismiss = { pendingCdzExport = null },
                     onSavePdf = {
                         pendingCdzExport = null
+                        capturedStepPages = emptyList()
                         coroutineScope.launch {
                             Toast.makeText(context, "Собираем PDF...", Toast.LENGTH_SHORT).show()
                             val resolvedPdfTitle = exportData.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
@@ -706,11 +758,43 @@ private val cdzImageOkHttpClient: OkHttpClient by lazy {
         .build()
 }
 
+private suspend fun captureWebViewToPreparedImage(
+    context: Context,
+    webView: WebView?,
+    stepNumber: Int,
+): PreparedCdzImage? = withContext(Dispatchers.Main) {
+    val wv = webView ?: return@withContext null
+    val w = wv.width
+    val h = wv.height
+    if (w <= 0 || h <= 0) return@withContext null
+    runCatching {
+        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = android.graphics.Canvas(bitmap)
+        wv.draw(canvas)
+        withContext(Dispatchers.IO) {
+            try {
+                val dir = File(context.cacheDir, "cdz_images").apply { mkdirs() }
+                val fileName = "cdz_step_${stepNumber}_${System.currentTimeMillis()}.png"
+                val file = File(dir, fileName)
+                file.outputStream().use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 95, out)
+                }
+                val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                PreparedCdzImage(uri = uri, fileName = fileName)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }.getOrNull()
+}
+
 private suspend fun handleCdzExtractedPayload(
     context: Context,
     rawPayloadJson: String?,
     fallbackTitle: String,
     fallbackUrl: String,
+    webViewRef: WebView? = null,
+    extraStepCaptures: List<PreparedCdzImage> = emptyList(),
     onShowDestinationSheet: (PendingCdzExportData) -> Unit
 ) {
     if (rawPayloadJson.isNullOrBlank() || rawPayloadJson == "null") {
@@ -743,7 +827,20 @@ private suspend fun handleCdzExtractedPayload(
     val imagePrepResult = withContext(Dispatchers.IO) {
         prepareCdzImagesForClipboard(context, imageDescriptors, pageUrl)
     }
-    val preparedImages = imagePrepResult.prepared
+    val hasCrossOriginIframe = root.optBoolean("hasCrossOriginIframe", false)
+    val autoCapturedShot = if (
+        extraStepCaptures.isEmpty() &&
+        (hasCrossOriginIframe || (imagePrepResult.prepared.isEmpty() && (tasksArr == null || tasksArr.length() == 0) && rawText.length < 320))
+    ) {
+        captureWebViewToPreparedImage(context, webViewRef, 1)
+    } else {
+        null
+    }
+    val preparedImages = buildList {
+        addAll(extraStepCaptures)
+        if (autoCapturedShot != null) add(autoCapturedShot)
+        addAll(imagePrepResult.prepared)
+    }
 
     val title = root.optString("title").ifBlank { fallbackTitle }
     val tasksGsonArray = tasksArr?.let {
@@ -2391,7 +2488,12 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     }
                 }
                 walk(root);
-                return chunks.join(' ').replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+                return chunks.join(' ')
+                    .replace(/<\/?(?:body|html)[^>]*>/gi, '')
+                    .replace(/[ \t]*\n[ \t]*/g, '\n')
+                    .replace(/\n{3,}/g, '\n\n')
+                    .replace(/[ \t]{2,}/g, ' ')
+                    .trim();
             }
 
             function collectDeepNodes(root, selector) {
@@ -2414,10 +2516,20 @@ private fun buildCdzExtractionJs(nonce: String): String {
             }
 
             var docs = [document];
+            var crossOriginIframes = 0;
             try {
                 for (var cw = 0; cw < candidateWindows.length; cw++) {
                     if (candidateWindows[cw] && candidateWindows[cw].document && docs.indexOf(candidateWindows[cw].document) === -1) {
                         docs.push(candidateWindows[cw].document);
+                    }
+                }
+                var allIframes = document.querySelectorAll('iframe');
+                for (var fi = 0; fi < allIframes.length; fi++) {
+                    try {
+                        var idoc = allIframes[fi].contentDocument;
+                        if (!idoc || !idoc.body) crossOriginIframes++;
+                    } catch (secErr) {
+                        crossOriginIframes++;
                     }
                 }
             } catch (e) {}
@@ -2606,6 +2718,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     tasks: tasks,
                     images: resolvedImages,
                     media: mediaRegistry,
+                    hasCrossOriginIframe: crossOriginIframes > 0,
                     rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {
@@ -2619,6 +2732,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     tasks: tasks,
                     images: limitedImages.map(function(e) { return { url: e.url, dataUrl: '', tag: e.tag, tasks: e.tasks }; }),
                     media: mediaRegistry,
+                    hasCrossOriginIframe: crossOriginIframes > 0,
                     rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {
