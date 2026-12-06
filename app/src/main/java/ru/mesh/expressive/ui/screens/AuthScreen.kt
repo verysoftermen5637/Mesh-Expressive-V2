@@ -196,7 +196,9 @@ fun AuthScreen(
                         OAuthWaitingView(
                             isLoading = isOAuthLoading,
                             error = oAuthError,
-                            showInAppWebViewOption = selectedRegion.usesMosRuOAuth || selectedRegion.isGosuslugiProvider,
+                            showInAppWebViewOption = selectedRegion.usesMosRuOAuth ||
+                                selectedRegion.isGosuslugiProvider ||
+                                selectedRegion.isRegionalFgisMesh,
                             onRetry = { viewModel.startOAuthLogin(context, useEsia = lastUseEsia) },
                             onOpenInAppWebView = {
                                 viewModel.resetOAuthState()

@@ -208,9 +208,17 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                     setSupportMultipleWindows(true)
                                     javaScriptCanOpenWindowsAutomatically = true
                                     mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                                    userAgentString = settings.userAgentString
+                                    val cleanedDefaultUa = settings.userAgentString
                                         .replace("; wv", "")
                                         .replace("wv)", ")")
+                                    val isMoRegion = runCatching {
+                                        viewModel.sessionManager.getActiveRegion().isRegionalFgisMesh
+                                    }.getOrDefault(false)
+                                    userAgentString = ru.mesh.expressive.data.repository.effectiveWebViewUserAgent(
+                                        defaultUa = cleanedDefaultUa,
+                                        url = targetUrl,
+                                        isMoRegion = isMoRegion,
+                                    )
                                 }
 
                                 // Setup cookies strictly matching official LessonMaterial WebView
@@ -307,20 +315,56 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                                 true
                                             }
                                         }
+                                        val reqUrl = reqUri.toString()
+                                        val isMo = runCatching {
+                                            viewModel.sessionManager.getActiveRegion().isRegionalFgisMesh
+                                        }.getOrDefault(false)
+                                        view?.settings?.let { s ->
+                                            val desiredUa = ru.mesh.expressive.data.repository.effectiveWebViewUserAgent(
+                                                defaultUa = s.userAgentString,
+                                                url = reqUrl,
+                                                isMoRegion = isMo,
+                                            )
+                                            if (s.userAgentString != desiredUa) {
+                                                s.userAgentString = desiredUa
+                                            }
+                                        }
                                         return false
                                     }
 
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         isPageLoading = true
                                         loadErrorText = null
+                                        if (!url.isNullOrBlank()) {
+                                            val isMo = runCatching {
+                                                viewModel.sessionManager.getActiveRegion().isRegionalFgisMesh
+                                            }.getOrDefault(false)
+                                            view?.settings?.let { s ->
+                                                val desiredUa = ru.mesh.expressive.data.repository.effectiveWebViewUserAgent(
+                                                    defaultUa = s.userAgentString,
+                                                    url = url,
+                                                    isMoRegion = isMo,
+                                                )
+                                                if (s.userAgentString != desiredUa) {
+                                                    s.userAgentString = desiredUa
+                                                }
+                                            }
+                                        }
                                         view?.evaluateJavascript(buildCdzNetworkHookJs(), null)
                                         view?.evaluateJavascript(buildCdzDarkThemeJs(isCdzDarkThemeState.value), null)
                                     }
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         isPageLoading = false
+                                        runCatching { CookieManager.getInstance().flush() }
                                         view?.evaluateJavascript(buildCdzNetworkHookJs(), null)
                                         view?.evaluateJavascript(buildCdzDarkThemeJs(isCdzDarkThemeState.value), null)
+                                        if (url != null && url.contains("gosuslugi.ru/edu-content", ignoreCase = true)) {
+                                            view?.evaluateJavascript(
+                                                ru.mesh.expressive.data.repository.buildGosuslugiQrLoginHelperJs(),
+                                                null,
+                                            )
+                                        }
                                     }
 
                                     override fun onReceivedHttpError(

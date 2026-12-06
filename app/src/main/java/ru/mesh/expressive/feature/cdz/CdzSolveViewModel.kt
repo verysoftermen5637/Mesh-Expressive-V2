@@ -16,7 +16,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.mesh.expressive.data.local.SessionManager
+import ru.mesh.expressive.data.repository.CdzApkproClient
+import ru.mesh.expressive.data.repository.CdzApkproWebOnlyException
 import ru.mesh.expressive.data.repository.CdzFizikonClient
+import ru.mesh.expressive.data.repository.CdzGosuslugiAuthRequiredException
 import ru.mesh.expressive.data.repository.CdzSolveClient
 import ru.mesh.expressive.data.repository.CdzSolveException
 
@@ -85,8 +88,12 @@ class CdzSolveViewModel(
     var result by mutableStateOf<CdzSolveResult?>(null)
         private set
 
+    var authLoginUrl by mutableStateOf<String?>(null)
+        private set
+
     private var client: CdzSolveClient? = null
     private var fizikonClient: CdzFizikonClient? = null
+    private var apkproClient: CdzApkproClient? = null
     private var challenge = ""
     private var attemptStartedAt = ""
     private val prefs = app.getSharedPreferences("cdz_drafts", Context.MODE_PRIVATE)
@@ -111,6 +118,7 @@ class CdzSolveViewModel(
     fun openChallenge() {
         phase = CdzPhase.Loading
         error = null
+        authLoginUrl = null
         viewModelScope.launch {
             busy = true
             try {
@@ -119,6 +127,7 @@ class CdzSolveViewModel(
                 if (derivedChallenge == null && CdzFizikonClient.isFizikonUrl(startUrl)) {
                     val fiz = CdzFizikonClient.open(app, sessionManager, startUrl)
                     fizikonClient = fiz
+                    apkproClient = null
                     client = null
                     challenge = "fizikon_${fiz.sessionId}"
                     attemptId = fiz.sessionId
@@ -128,16 +137,35 @@ class CdzSolveViewModel(
                     phase = CdzPhase.Game
                     return@launch
                 }
+                if (derivedChallenge == null && CdzApkproClient.isApkproOrEduContentUrl(startUrl)) {
+                    val apk = CdzApkproClient.open(app, sessionManager, startUrl)
+                    apkproClient = apk
+                    fizikonClient = null
+                    client = null
+                    challenge = "apkpro_${apk.workId}"
+                    attemptId = apk.workId
+                    tasks = apk.tasks
+                    current = 0
+                    restoreDraft()
+                    phase = CdzPhase.Game
+                    return@launch
+                }
                 val created = CdzSolveClient.create(app, sessionManager, startUrl)
                 val id = CdzSolveClient.challengeOf(created.pageUrl)
                     ?: throw CdzSolveException("В ссылке запуска нет задания ЦДЗ.")
                 fizikonClient = null
+                apkproClient = null
                 challenge = id
                 client = created
                 created.ensureSession()
                 loadAttempts()
             } catch (cancelled: CancellationException) {
                 throw cancelled
+            } catch (authReq: CdzGosuslugiAuthRequiredException) {
+                authLoginUrl = authReq.loginUrl
+                error = authReq.message ?: "Войдите через Госуслуги для запуска ЦДЗ."
+            } catch (webOnly: CdzApkproWebOnlyException) {
+                error = webOnly.message ?: "Откройте это задание во встроенном браузере."
             } catch (failure: Exception) {
                 error = failure.message ?: "Не удалось открыть ЦДЗ нативно."
             } finally {
@@ -204,6 +232,27 @@ class CdzSolveViewModel(
         persistDraft()
     }
 
+    private fun hasActiveClient(): Boolean =
+        client != null || fizikonClient != null || apkproClient != null
+
+    private suspend fun dispatchSaveAnswer(taskId: Long, answerJson: JSONObject) {
+        val apk = apkproClient
+        if (apk != null) {
+            apk.sendAnswer(taskId, answerJson)
+            return
+        }
+        val fiz = fizikonClient
+        if (fiz != null) {
+            fiz.sendAnswer(taskId, answerJson)
+            return
+        }
+        client!!.sendAnswer(
+            taskId,
+            attemptId,
+            JsonParser.parseString(answerJson.toString()).asJsonObject,
+        )
+    }
+
     fun saveCurrent() {
         val task = currentTask ?: return
         if (!isAnswered(task.id)) {
@@ -211,22 +260,12 @@ class CdzSolveViewModel(
             return
         }
         if (busy) return
-        val api = client
-        val fiz = fizikonClient
-        if (api == null && fiz == null) return
+        if (!hasActiveClient()) return
         val answer = answerOf(task.id)
         viewModelScope.launch {
             busy = true
             try {
-                if (fiz != null) {
-                    fiz.sendAnswer(task.id, answer)
-                } else {
-                    api!!.sendAnswer(
-                        task.id,
-                        attemptId,
-                        JsonParser.parseString(answer.toString()).asJsonObject
-                    )
-                }
+                dispatchSaveAnswer(task.id, answer)
                 saved = saved + task.id
                 persistDraft()
                 message = "Ответ сохранён на сервере"
@@ -241,9 +280,7 @@ class CdzSolveViewModel(
     }
 
     suspend fun applyAndSaveAiScriptAnswers(rawScript: String): CdzAiBatchSaveReport {
-        val api = client
-        val fiz = fizikonClient
-        if (api == null && fiz == null) {
+        if (!hasActiveClient()) {
             return CdzAiBatchSaveReport(
                 savedCount = 0,
                 totalAttempted = 0,
@@ -289,15 +326,7 @@ class CdzSolveViewModel(
             parsed.answersByTaskId.forEach { (taskId, answerJson) ->
                 updatedDraft[taskId] = answerJson
                 try {
-                    if (fiz != null) {
-                        fiz.sendAnswer(taskId, answerJson)
-                    } else {
-                        api!!.sendAnswer(
-                            taskId,
-                            attemptId,
-                            JsonParser.parseString(answerJson.toString()).asJsonObject,
-                        )
-                    }
+                    dispatchSaveAnswer(taskId, answerJson)
                     updatedSaved += taskId
                     savedCount++
                 } catch (cancelled: CancellationException) {
@@ -365,10 +394,23 @@ class CdzSolveViewModel(
         if (busy) return
         val api = client
         val fiz = fizikonClient
-        if (api == null && fiz == null) return
+        val apk = apkproClient
+        if (api == null && fiz == null && apk == null) return
         viewModelScope.launch {
             busy = true
             try {
+                if (apk != null) {
+                    val summary = apk.completeAttempt()
+                    val valid = summary.optInt("validAnswers", -1)
+                    val invalid = summary.optInt("inValidAnswers", -1)
+                    val skipped = summary.optInt("noAnswers", 0)
+                    val total = if (valid >= 0 && invalid >= 0) valid + invalid + skipped else tasks.size
+                    result = CdzSolveResult(
+                        score = valid,
+                        max = total.coerceAtLeast(1),
+                    )
+                    return@launch
+                }
                 if (fiz != null) {
                     val summary = fiz.completeAttempt()
                     result = CdzSolveResult(

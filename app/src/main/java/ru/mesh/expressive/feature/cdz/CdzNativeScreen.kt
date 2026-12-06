@@ -117,6 +117,7 @@ fun CdzNativeScreen(
     onOpenResult: (String) -> Unit,
     onOpenInBrowser: (() -> Unit)? = null,
     onOpenExternalBrowser: (() -> Unit)? = null,
+    onAuthLogin: (() -> Unit)? = null,
 ) {
     val snackbar = remember { SnackbarHostState() }
     val context = LocalContext.current
@@ -231,6 +232,12 @@ fun CdzNativeScreen(
                             error = viewModel.error,
                             onRetry = viewModel::openChallenge,
                             onOpenInBrowser = onOpenInBrowser,
+                            authActionLabel = if (!viewModel.authLoginUrl.isNullOrBlank() && onAuthLogin != null) {
+                                "Войти через Госуслуги"
+                            } else {
+                                null
+                            },
+                            onAuthAction = onAuthLogin,
                         )
                         CdzPhase.Choice -> ChoicePanel(
                             viewModel = viewModel,
@@ -727,6 +734,8 @@ private fun LoadingPanel(
     error: String?,
     onRetry: () -> Unit,
     onOpenInBrowser: (() -> Unit)?,
+    authActionLabel: String? = null,
+    onAuthAction: (() -> Unit)? = null,
 ) {
     Column(
         modifier = Modifier
@@ -771,6 +780,17 @@ private fun LoadingPanel(
                         style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center,
                     )
+                    if (authActionLabel != null && onAuthAction != null) {
+                        Button(
+                            onClick = onAuthAction,
+                            shape = PillShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp),
+                        ) {
+                            Text(authActionLabel, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                     Button(
                         onClick = onRetry,
                         shape = PillShape,

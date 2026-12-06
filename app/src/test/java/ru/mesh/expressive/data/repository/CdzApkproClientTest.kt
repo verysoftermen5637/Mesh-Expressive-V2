@@ -1,0 +1,242 @@
+package ru.mesh.expressive.data.repository
+
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import ru.mesh.expressive.feature.cdz.answerType
+import ru.mesh.expressive.feature.cdz.selectedOptionIds
+import java.util.Base64
+
+class CdzApkproClientTest {
+
+    @Test
+    fun `isApkproOrEduContentUrl detects MO launch, gosuslugi, apkpro, and wrapped activity_url`() {
+        assertTrue(
+            CdzApkproClient.isApkproOrEduContentUrl(
+                "https://authedu.mosreg.ru/api/ej/partners/v1/homeworks/launch?material_id=123&homework_entry_id=456",
+            ),
+        )
+        assertTrue(
+            CdzApkproClient.isApkproOrEduContentUrl(
+                "https://www.gosuslugi.ru/edu-content/get-access?orderExtId=abc-123",
+            ),
+        )
+        assertTrue(
+            CdzApkproClient.isApkproOrEduContentUrl(
+                "https://academy-content.apkpro.ru/lesson/11111111-2222-3333-4444-555555555555?token=tok",
+            ),
+        )
+        assertTrue(
+            CdzApkproClient.isApkproOrEduContentUrl(
+                "https://school.mos.ru/launcher?activity_url=https%3A%2F%2Fwww.gosuslugi.ru%2Fedu-content%2Fget-access%3ForderExtId%3Dxyz",
+            ),
+        )
+        assertFalse(
+            CdzApkproClient.isApkproOrEduContentUrl(
+                "https://uchebnik.mos.ru/exam/challenge/99999/test",
+            ),
+        )
+    }
+
+    @Test
+    fun `effectiveWebViewUserAgent strips Mobile gate on phone UA for MO and gosuslugi`() {
+        val phoneWebViewUa =
+            "Mozilla/5.0 (Linux; Android 14; 23117RK66C Build/UKQ1; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/120.0.0.0 Mobile Safari/537.36"
+
+        val forGosuslugi = effectiveWebViewUserAgent(
+            defaultUa = phoneWebViewUa,
+            url = "https://www.gosuslugi.ru/edu-content/get-access?orderExtId=123",
+            isMoRegion = false,
+        )
+        assertEquals(DESKTOP_WEBVIEW_UA, forGosuslugi)
+        assertFalse(forGosuslugi.contains("Mobile"))
+        assertFalse(forGosuslugi.contains("Android"))
+
+        val forMoFlag = effectiveWebViewUserAgent(
+            defaultUa = phoneWebViewUa,
+            url = "https://example.org",
+            isMoRegion = true,
+        )
+        assertEquals(DESKTOP_WEBVIEW_UA, forMoFlag)
+
+        val forRegular = effectiveWebViewUserAgent(
+            defaultUa = phoneWebViewUa,
+            url = "https://uchebnik.mos.ru/exam/challenge/1",
+            isMoRegion = false,
+        )
+        assertFalse(forRegular.contains("; wv"))
+        assertTrue(forRegular.contains("Mobile"))
+    }
+
+    @Test
+    fun `buildGosuslugiOAuthLoginUrl encodes returnUrl as base64 rUrl`() {
+        val target = "https://www.gosuslugi.ru/edu-content/get-access?orderExtId=42"
+        val login = buildGosuslugiOAuthLoginUrl(target)
+        assertTrue(login.startsWith("https://www.gosuslugi.ru/auth-provider/oauth/v1/login?rUrl="))
+        val encoded = login.substringAfter("rUrl=")
+        assertEquals(target, String(Base64.getDecoder().decode(encoded)))
+    }
+
+    @Test
+    fun `extractOrderExtId, findLessonAndTaskIds and parseGosuslugiInternalLink work cleanly`() {
+        assertEquals(
+            "order-99",
+            CdzApkproClient.extractOrderExtId("https://www.gosuslugi.ru/edu-content/get-access?foo=1&orderExtId=order-99"),
+        )
+
+        val lessonGuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+        val taskGuid = "11111111-2222-3333-4444-555555555555"
+        val (lId, tId) = CdzApkproClient.findLessonAndTaskIds(
+            "https://academy-content.apkpro.ru/lesson/$lessonGuid/task/$taskGuid?token=abc",
+        )
+        assertEquals(lessonGuid, lId)
+        assertEquals(taskGuid, tId)
+
+        assertEquals(
+            "/api/educontent/v1/redirect?id=1",
+            CdzApkproClient.parseGosuslugiInternalLink(
+                JSONObject().put("success", true).put("internalLink", "/api/educontent/v1/redirect?id=1"),
+            ),
+        )
+        assertEquals(
+            "/api/educontent/v1/redirect?id=2",
+            CdzApkproClient.parseGosuslugiInternalLink(
+                JSONObject()
+                    .put("success", true)
+                    .put("internalAccess", JSONArray().put(JSONObject().put("internalLink", "/api/educontent/v1/redirect?id=2"))),
+            ),
+        )
+        assertNull(
+            CdzApkproClient.parseGosuslugiInternalLink(
+                JSONObject().put("success", false).put("internalLink", "/ignored"),
+            ),
+        )
+    }
+
+    @Test
+    fun `selectTestTaskMeta prefers test playback method and requested taskUid`() {
+        val videoTask = JSONObject()
+            .put("uid", "vid-1")
+            .put("number", "100")
+            .put("eomType", JSONObject().put("taskPlaybackMethod", JSONObject().put("code", "video")))
+        val testTask1 = JSONObject()
+            .put("uid", "tst-1")
+            .put("number", "200")
+            .put("eomType", JSONObject().put("taskPlaybackMethod", JSONObject().put("code", "test")))
+        val testTask2 = JSONObject()
+            .put("uid", "tst-2")
+            .put("number", "300")
+            .put("fileList", JSONArray().put(JSONObject().put("name", "specification.xml")))
+
+        val lesson = JSONObject().put(
+            "units",
+            JSONArray().put(
+                JSONObject().put("tasks", JSONArray().put(videoTask).put(testTask1).put(testTask2)),
+            ),
+        )
+
+        assertEquals("200", CdzApkproClient.selectTestTaskMeta(lesson, null)?.optString("number"))
+        assertEquals("300", CdzApkproClient.selectTestTaskMeta(lesson, "tst-2")?.optString("number"))
+    }
+
+    @Test
+    fun `convertTestingTaskToCdzTask converts Radio, OneInput, Multiple inputs, Relation and object-img`() {
+        // 1. Radio + object-img + saved answer
+        val radioContent = JSONObject()
+            .put("question", JSONObject().put("html", "<p>Найдите медиану:</p><object-img guid=\"img-1\"/>"))
+            .put("html", JSONObject().put("html", "<element-radio-group guid=\"el-r\"/>"))
+            .put(
+                "elements",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "el-r")
+                        .put("type", "Radio")
+                        .put(
+                            "items",
+                            JSONArray()
+                                .put(JSONObject().put("id", "opt-a").put("text", "5"))
+                                .put(JSONObject().put("id", "opt-b").put("text", "10")),
+                        ),
+                ),
+            )
+        val radioWorkTask = JSONObject()
+            .put("id", 10L)
+            .put("number", 1)
+            .put(
+                "answers",
+                JSONArray().put(
+                    JSONObject().put("elementId", "el-r").put("selects", JSONArray().put("opt-b")),
+                ),
+            )
+
+        val (radioTask, radioPlans) = CdzApkproClient.convertTestingTaskToCdzTask(
+            workTaskId = 10L,
+            orderNum = 1,
+            workTaskJson = radioWorkTask,
+            contentJson = radioContent,
+            resolveImageUrl = { guid -> if (guid == "img-1") "https://cdn.example.org/img1.png" else null },
+        )
+
+        assertEquals("answer/single", answerType(radioTask.answer))
+        assertEquals(setOf("opt-b"), selectedOptionIds(radioTask.serverAnswer!!))
+        assertEquals("Найдите медиану:", radioTask.question.getJSONObject(0).getString("text"))
+        assertEquals("https://cdn.example.org/img1.png", radioTask.question.getJSONObject(1).getString("url"))
+        assertTrue(radioPlans.single() is CdzApkproClient.ElementPlan.SingleSelect)
+
+        // 2. Multiple OneInput elements -> answer/gap/text/input
+        val multiGapContent = JSONObject()
+            .put("question", JSONObject().put("html", "<p>Заполните пропуски</p>"))
+            .put("html", JSONObject().put("html", "Сумма: <element-input guid=\"in-1\"/>, разность: <element-input guid=\"in-2\"/>."))
+            .put(
+                "elements",
+                JSONArray()
+                    .put(JSONObject().put("id", "in-1").put("type", "OneInput").put("textParameter", "number"))
+                    .put(JSONObject().put("id", "in-2").put("type", "OneInput").put("textParameter", "number")),
+            )
+        val (gapTask, gapPlans) = CdzApkproClient.convertTestingTaskToCdzTask(
+            workTaskId = 11L,
+            orderNum = 2,
+            workTaskJson = JSONObject(),
+            contentJson = multiGapContent,
+            resolveImageUrl = { null },
+        )
+        assertEquals("answer/gap/text/input", answerType(gapTask.answer))
+        assertEquals(2, gapTask.answer.getJSONArray("text_position").length())
+        assertTrue(gapPlans.single() is CdzApkproClient.ElementPlan.GapGroup)
+
+        // 3. Relation -> answer/match
+        val relContent = JSONObject()
+            .put("question", JSONObject().put("html", "<p>Сопоставьте</p>"))
+            .put(
+                "elements",
+                JSONArray().put(
+                    JSONObject()
+                        .put("id", "el-rel")
+                        .put("type", "Relation")
+                        .put(
+                            "items",
+                            JSONArray()
+                                .put(JSONObject().put("id", "s1").put("text", "A").put("matching", JSONObject().put("type", "1")))
+                                .put(JSONObject().put("id", "t1").put("text", "1").put("matching", JSONObject().put("type", "2"))),
+                        ),
+                ),
+            )
+        val (relTask, relPlans) = CdzApkproClient.convertTestingTaskToCdzTask(
+            workTaskId = 12L,
+            orderNum = 3,
+            workTaskJson = JSONObject(),
+            contentJson = relContent,
+            resolveImageUrl = { null },
+        )
+        assertEquals("answer/match", answerType(relTask.answer))
+        assertNotNull(relTask.answer.getJSONArray("options"))
+        val matchPlan = relPlans.single() as CdzApkproClient.ElementPlan.Match
+        assertTrue("s1" in matchPlan.sourceIds)
+        assertTrue("t1" in matchPlan.targetIds)
+    }
+}
