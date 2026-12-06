@@ -219,6 +219,7 @@ class CdzSolveClient private constructor(
         val userId = claims.string("usr")
             .ifBlank { claims.string("sub") }
             .ifBlank { jar["obr_id"].orEmpty() }
+            .ifBlank { sessionManager.personId.takeIf { it > 0L }?.toString().orEmpty() }
         val profiles = profilesOf(claims)
         val preferredId = profileIdOverride?.takeIf { it.isNotBlank() }
         val profile = if (preferredId != null) {

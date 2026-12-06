@@ -219,7 +219,14 @@ class CdzSolveViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                message = failure.message ?: "Не удалось начать попытку."
+                val msg = failure.message ?: "Не удалось начать попытку."
+                val isRegional = runCatching { sessionManager.getActiveRegion().isRegionalFgisMesh }
+                    .getOrDefault(false)
+                if (isRegional && (msg.contains("HTTP 500") || msg.contains("HTTP 401") || msg.contains("HTTP 403"))) {
+                    webFallbackUrl = startUrl
+                    autoOpenWebUrl = startUrl
+                }
+                message = msg
             } finally {
                 busy = false
             }

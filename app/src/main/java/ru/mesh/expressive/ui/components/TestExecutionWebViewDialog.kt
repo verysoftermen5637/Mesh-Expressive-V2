@@ -1538,7 +1538,24 @@ private fun buildCdzNetworkHookJs(): String {
                         window.__meshCapturedChallengeJson = candidate;
                         window.__meshCapturedChallengeUrl = u;
                     }
+                    var tpRes = parsed && parsed.result ? parsed.result : parsed;
+                    if (tpRes && typeof tpRes === 'object' && (tpRes.question || (Array.isArray(tpRes.elements) && tpRes.elements.length > 0))) {
+                        window.__meshCapturedTestingTasks = window.__meshCapturedTestingTasks || {};
+                        var tpKey = String(tpRes.id || tpRes.contentId || Object.keys(window.__meshCapturedTestingTasks).length + 1);
+                        window.__meshCapturedTestingTasks[tpKey] = tpRes;
+                    }
                 } catch (e) {}
+            }
+
+            function shouldCaptureUrl(u) {
+                if (!u) return false;
+                var low = String(u).toLowerCase();
+                return low.indexOf('/challenge/') !== -1
+                    || low.indexOf('taskcontent/get') !== -1
+                    || low.indexOf('work/get') !== -1
+                    || low.indexOf('uchi.ru/tsok') !== -1
+                    || low.indexOf('physicon') !== -1
+                    || low.indexOf('fizikon') !== -1;
             }
 
             if (typeof window.fetch === 'function') {
@@ -1548,7 +1565,7 @@ private fun buildCdzNetworkHookJs(): String {
                     return origFetch.apply(this, arguments).then(function(response) {
                         try {
                             var respUrl = (response && response.url) ? response.url : reqUrl;
-                            if (respUrl && respUrl.indexOf('/challenge/') !== -1 && response && response.clone) {
+                            if (shouldCaptureUrl(respUrl) && response && response.clone) {
                                 response.clone().text().then(function(txt) {
                                     tryCaptureChallengePayload(respUrl, txt);
                                 }).catch(function() {});
@@ -1573,7 +1590,7 @@ private fun buildCdzNetworkHookJs(): String {
                         xhr.addEventListener('load', function() {
                             try {
                                 var respUrl = xhr.responseURL || xhr.__meshReqUrl || '';
-                                if (respUrl && respUrl.indexOf('/challenge/') !== -1) {
+                                if (shouldCaptureUrl(respUrl)) {
                                     if (xhr.responseType === '' || xhr.responseType === 'text') {
                                         tryCaptureChallengePayload(respUrl, xhr.responseText);
                                     } else if (xhr.responseType === 'json' && xhr.response) {
@@ -2192,6 +2209,115 @@ private fun buildCdzExtractionJs(nonce: String): String {
             }
 
             if (tasks.length === 0) {
+                for (var twi = 0; twi < candidateWindows.length && tasks.length === 0; twi++) {
+                    try {
+                        var tpMap = candidateWindows[twi].__meshCapturedTestingTasks;
+                        if (tpMap && typeof tpMap === 'object') {
+                            var tpKeys = Object.keys(tpMap);
+                            for (var tk = 0; tk < tpKeys.length; tk++) {
+                                var tp = tpMap[tpKeys[tk]];
+                                if (!tp) continue;
+                                var qText = stripHtml((tp.question && tp.question.html) || '');
+                                var bodyText = stripHtml((tp.html && tp.html.html) || '');
+                                var combined = [qText, bodyText].filter(function(x) { return x && x.length > 0; }).join('\n');
+                                var opts = [];
+                                if (Array.isArray(tp.elements)) {
+                                    for (var ei = 0; ei < tp.elements.length; ei++) {
+                                        var items = tp.elements[ei] && tp.elements[ei].items;
+                                        if (Array.isArray(items)) {
+                                            for (var ii = 0; ii < items.length; ii++) {
+                                                var it = items[ii];
+                                                var ot = (it && it.text ? String(it.text).trim() : '') || stripHtml((it && it.html && it.html.html) || '');
+                                                if (ot) opts.push(ot);
+                                            }
+                                        }
+                                    }
+                                }
+                                if (combined || opts.length > 0) {
+                                    var tpTask = { number: String(tasks.length + 1), text: combined || ('Задание ' + (tasks.length + 1)) };
+                                    if (opts.length > 0) tpTask.options = opts;
+                                    tasks.push(tpTask);
+                                }
+                            }
+                            if (tasks.length > 0) source = 'testing_player_api';
+                        }
+                    } catch (e) {}
+                }
+            }
+
+            function collectDeepText(root) {
+                if (!root) return '';
+                var chunks = [];
+                function walk(node) {
+                    if (!node) return;
+                    if (node.nodeType === 3) {
+                        var t = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+                        if (t) chunks.push(t);
+                        return;
+                    }
+                    if (node.nodeType !== 1 && node.nodeType !== 11) return;
+                    var tag = (node.tagName || '').toLowerCase();
+                    if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'svg' || tag === 'template') return;
+                    if (node.nodeType === 1) {
+                        try {
+                            var st = window.getComputedStyle(node);
+                            if (st && (st.display === 'none' || st.visibility === 'hidden')) return;
+                        } catch (e) {}
+                        if (tag === 'annotation' && node.getAttribute('encoding') === 'application/x-tex') {
+                            var tex = (node.textContent || '').trim();
+                            if (tex) chunks.push(DOLLAR + tex + DOLLAR);
+                            return;
+                        }
+                        if (tag === 'input' || tag === 'textarea') {
+                            var val = (node.value || '').trim();
+                            if (val) chunks.push('[' + val + ']');
+                            return;
+                        }
+                    }
+                    if (node.shadowRoot) {
+                        walk(node.shadowRoot);
+                    }
+                    var children = node.childNodes || [];
+                    for (var c = 0; c < children.length; c++) {
+                        walk(children[c]);
+                    }
+                    if (tag === 'p' || tag === 'div' || tag === 'li' || tag === 'tr' || tag === 'br' || /^h[1-6]$/.test(tag)) {
+                        chunks.push('\n');
+                    }
+                }
+                walk(root);
+                return chunks.join(' ').replace(/[ \t]*\n[ \t]*/g, '\n').replace(/\n{3,}/g, '\n\n').replace(/[ \t]{2,}/g, ' ').trim();
+            }
+
+            function collectDeepNodes(root, selector) {
+                var found = [];
+                function scan(scope) {
+                    if (!scope || !scope.querySelectorAll) return;
+                    try {
+                        var matched = scope.querySelectorAll(selector);
+                        for (var i = 0; i < matched.length; i++) found.push(matched[i]);
+                    } catch (e) {}
+                    try {
+                        var all = scope.querySelectorAll('*');
+                        for (var j = 0; j < all.length; j++) {
+                            if (all[j].shadowRoot) scan(all[j].shadowRoot);
+                        }
+                    } catch (e) {}
+                }
+                scan(root);
+                return found;
+            }
+
+            var docs = [document];
+            try {
+                for (var cw = 0; cw < candidateWindows.length; cw++) {
+                    if (candidateWindows[cw] && candidateWindows[cw].document && docs.indexOf(candidateWindows[cw].document) === -1) {
+                        docs.push(candidateWindows[cw].document);
+                    }
+                }
+            } catch (e) {}
+
+            if (tasks.length === 0) {
                 function isUiChromeImage(im) {
                     if (!im) return true;
                     if (im.closest && im.closest('header, nav, aside, footer, [role="banner"], [role="navigation"], [class*="avatar"], [class*="Avatar"], [class*="profile"], [class*="Profile"], [class*="header"], [class*="Header"], [class*="menu"], [class*="Menu"], [class*="toolbar"], [class*="Toolbar"], [class*="icon"], [class*="Icon"], [class*="logo"], [class*="Logo"]')) {
@@ -2201,64 +2327,86 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     if (/(аватар|avatar|профил|logo|логотип|иконк)/.test(alt)) return true;
                     return false;
                 }
-                var docs = [document];
-                try {
-                    for (var cw = 0; cw < candidateWindows.length; cw++) {
-                        if (candidateWindows[cw] && candidateWindows[cw].document && docs.indexOf(candidateWindows[cw].document) === -1) {
-                            docs.push(candidateWindows[cw].document);
-                        }
-                    }
-                } catch (e) {}
                 var selectors = [
+                    'msh-player-app-task',
+                    '[class*="Msh_player_content"]',
                     '[data-testid*="question"]',
                     '[data-testid*="task"]',
+                    '[class*="exercise"]',
+                    '[class*="problem"]',
                     '[class*="question"]',
                     '[class*="Question"]',
+                    '[class*="task-content"]',
                     '[class*="task-item"]',
                     '[class*="TaskItem"]'
                 ];
                 var nodes = [];
                 for (var dIdx = 0; dIdx < docs.length && nodes.length === 0; dIdx++) {
                     for (var si = 0; si < selectors.length; si++) {
-                        var found = docs[dIdx].querySelectorAll(selectors[si]);
+                        var found = collectDeepNodes(docs[dIdx], selectors[si]);
                         if (found && found.length > 0) {
-                            nodes = Array.from(found);
+                            nodes = found;
                             break;
                         }
                     }
                 }
                 if (nodes.length > 0) {
-                    source = 'dom';
                     nodes.forEach(function(el, idx) {
-                        var clone = el.cloneNode(true);
-                        normalizeRichNodes(clone);
-                        var imgs = el.querySelectorAll('img');
+                        var imgs = collectDeepNodes(el, 'img');
                         var tags = [];
                         for (var ii = 0; ii < imgs.length; ii++) {
                             var im = imgs[ii];
-                            if (!isUiChromeImage(im) && (im.naturalWidth >= 64 && im.naturalHeight >= 48)) {
+                            if (!isUiChromeImage(im) && (im.naturalWidth >= 48 && im.naturalHeight >= 48)) {
                                 var tg = registerImage(im.currentSrc || im.src, idx + 1);
                                 if (tg && tags.indexOf(tg) === -1) tags.push(tg);
                             }
                         }
-                        var text = (clone.innerText || clone.textContent || '').replace(/\s+/g, ' ').trim();
-                        if (text.length > 0 || tags.length > 0) {
-                            var domTask = { number: String(idx + 1), text: text };
+                        var text = collectDeepText(el);
+                        if (text.length >= 15 || tags.length > 0) {
+                            var domTask = { number: String(tasks.length + 1), text: text };
                             if (tags.length > 0) domTask.imageTags = tags;
                             tasks.push(domTask);
                         }
                     });
-                } else {
+                    if (tasks.length > 0) source = 'dom';
+                }
+                if (tasks.length === 0) {
                     for (var dIdx2 = 0; dIdx2 < docs.length; dIdx2++) {
-                        var allDomImgs = docs[dIdx2].querySelectorAll('img');
+                        var allDomImgs = collectDeepNodes(docs[dIdx2], 'img');
                         for (var di = 0; di < allDomImgs.length; di++) {
                             var dim = allDomImgs[di];
-                            if (!isUiChromeImage(dim) && (dim.naturalWidth >= 100 && dim.naturalHeight >= 80) && dim.src) {
+                            if (!isUiChromeImage(dim) && (dim.naturalWidth >= 48 && dim.naturalHeight >= 48) && (dim.currentSrc || dim.src)) {
                                 registerImage(dim.currentSrc || dim.src, 1);
+                            }
+                        }
+                        if (imageRegistry.length < 3) {
+                            var canvases = collectDeepNodes(docs[dIdx2], 'canvas');
+                            for (var ci = 0; ci < canvases.length && imageRegistry.length < 4; ci++) {
+                                try {
+                                    var cv = canvases[ci];
+                                    if (cv.width >= 120 && cv.height >= 80) {
+                                        var dataUrl = cv.toDataURL('image/png');
+                                        if (dataUrl && dataUrl.length > 200) {
+                                            registerImage(dataUrl, 1);
+                                        }
+                                    }
+                                } catch (e) {}
                             }
                         }
                     }
                 }
+            }
+
+            function collectAllDocsFallbackText() {
+                var parts = [];
+                for (var di = 0; di < docs.length; di++) {
+                    try {
+                        var b = docs[di].body || docs[di].documentElement;
+                        var t = collectDeepText(b);
+                        if (t && parts.indexOf(t) === -1) parts.push(t);
+                    } catch (e) {}
+                }
+                return parts.join('\n\n').trim();
             }
 
             function fetchImageAsDataUrl(url) {
@@ -2312,7 +2460,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     source: source,
                     tasks: tasks,
                     images: resolvedImages,
-                    rawText: tasks.length === 0 ? ((document.body && document.body.innerText) ? document.body.innerText.trim() : '') : ''
+                    rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {
                     window.MeshCdzBridge.onTasksExtracted(NONCE, payload);
@@ -2324,7 +2472,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                     source: source,
                     tasks: tasks,
                     images: limitedImages.map(function(e) { return { url: e.url, dataUrl: '', tag: e.tag, tasks: e.tasks }; }),
-                    rawText: tasks.length === 0 ? ((document.body && document.body.innerText) ? document.body.innerText.trim() : '') : ''
+                    rawText: tasks.length === 0 ? collectAllDocsFallbackText() : ''
                 });
                 if (window.MeshCdzBridge && typeof window.MeshCdzBridge.onTasksExtracted === 'function') {
                     window.MeshCdzBridge.onTasksExtracted(NONCE, payload);

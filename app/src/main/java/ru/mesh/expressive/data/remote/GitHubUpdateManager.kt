@@ -31,7 +31,7 @@ data class GitHubReleaseInfo(
 class GitHubUpdateManager {
 
     companion object {
-        private const val GITHUB_REPO = "ametistik1337/mesh_expressive"
+        private const val GITHUB_REPO = "verysoftermen5637/Mesh-Expressive-V2"
         private const val PARALLEL_CHUNKS = 6
         private const val MIN_PARALLEL_BYTES = 1024L * 1024L
         private const val BUFFER_SIZE = 32 * 1024
