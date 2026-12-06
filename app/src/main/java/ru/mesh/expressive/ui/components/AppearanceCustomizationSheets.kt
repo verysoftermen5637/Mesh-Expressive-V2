@@ -1801,6 +1801,7 @@ fun buildAllDrawerTabs(
     if (!isGosuslugiProvider) add(MainTab.SOFT_SKILLS)
     if (!isGosuslugiProvider) add(MainTab.WORKBOOK)
     add(MainTab.PORTFOLIO)
+    add(MainTab.VZLET_OLYMPIADS)
     add(MainTab.GIFTS)
     add(MainTab.RATING)
     add(MainTab.SETTINGS)

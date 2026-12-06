@@ -137,6 +137,7 @@ fun mainTabMeta(tab: MainTab): Triple<ImageVector, ImageVector, String> {
         MainTab.MOSKVENOK -> Triple(Icons.Rounded.Badge, Icons.Rounded.Badge, "Москвёнок")
         MainTab.EVENTS_FEED -> Triple(Icons.Rounded.Notifications, Icons.Rounded.Notifications, "События")
         MainTab.PORTFOLIO -> Triple(Icons.Rounded.MilitaryTech, Icons.Rounded.MilitaryTech, "Портфолио")
+        MainTab.VZLET_OLYMPIADS -> Triple(Icons.Rounded.EmojiEvents, Icons.Rounded.EmojiEvents, "Взлёт")
         MainTab.GRADEBOOK -> Triple(Icons.Rounded.MenuBook, Icons.Rounded.MenuBook, "Зачётка")
         MainTab.STUDENT_CARD -> Triple(Icons.Rounded.Badge, Icons.Rounded.Badge, "Студенческий")
         MainTab.SETTINGS -> Triple(SymbolSettings, SymbolSettings, "Настройки")

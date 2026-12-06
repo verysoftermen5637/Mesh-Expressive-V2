@@ -1544,6 +1544,14 @@ private fun buildCdzNetworkHookJs(): String {
                         var tpKey = String(tpRes.id || tpRes.contentId || Object.keys(window.__meshCapturedTestingTasks).length + 1);
                         window.__meshCapturedTestingTasks[tpKey] = tpRes;
                     }
+                    if (u && String(u).toLowerCase().indexOf('olymponline.ru') !== -1 && parsed && typeof parsed === 'object') {
+                        var olyTask = parsed.task || parsed;
+                        if (olyTask && (olyTask.statement || olyTask.description || Array.isArray(olyTask.questions) || Array.isArray(olyTask.tasks))) {
+                            window.__meshCapturedOlympTasks = window.__meshCapturedOlympTasks || {};
+                            var ok = String(olyTask.id || olyTask.number || Object.keys(window.__meshCapturedOlympTasks).length + 1);
+                            window.__meshCapturedOlympTasks[ok] = olyTask;
+                        }
+                    }
                 } catch (e) {}
             }
 
@@ -1554,6 +1562,8 @@ private fun buildCdzNetworkHookJs(): String {
                     || low.indexOf('taskcontent/get') !== -1
                     || low.indexOf('work/get') !== -1
                     || low.indexOf('uchi.ru/tsok') !== -1
+                    || low.indexOf('olymponline.ru') !== -1
+                    || low.indexOf('olympmo.ru') !== -1
                     || low.indexOf('physicon') !== -1
                     || low.indexOf('fizikon') !== -1;
             }
@@ -2245,6 +2255,47 @@ private fun buildCdzExtractionJs(nonce: String): String {
                 }
             }
 
+            if (tasks.length === 0) {
+                for (var owi = 0; owi < candidateWindows.length && tasks.length === 0; owi++) {
+                    try {
+                        var olyMap = candidateWindows[owi].__meshCapturedOlympTasks;
+                        if (olyMap && typeof olyMap === 'object') {
+                            var olyKeys = Object.keys(olyMap);
+                            for (var okIdx = 0; okIdx < olyKeys.length; okIdx++) {
+                                var oly = olyMap[olyKeys[okIdx]];
+                                if (!oly) continue;
+                                var olyList = Array.isArray(oly.tasks) ? oly.tasks : [oly];
+                                for (var oi = 0; oi < olyList.length; oi++) {
+                                    var item = olyList[oi];
+                                    if (!item) continue;
+                                    var stHtml = item.statement || item.description || item.content || '';
+                                    var stText = stripHtml(stHtml);
+                                    var olyOpts = [];
+                                    var qArr = Array.isArray(item.questions) ? item.questions : (Array.isArray(item.answers) ? item.answers : []);
+                                    for (var qi = 0; qi < qArr.length; qi++) {
+                                        var qObj = qArr[qi];
+                                        if (!qObj) continue;
+                                        var qLabel = stripHtml(qObj.statement || qObj.text || qObj.content || '');
+                                        if (qLabel) olyOpts.push(qLabel);
+                                        var vArr = Array.isArray(qObj.options) ? qObj.options : (Array.isArray(qObj.variants) ? qObj.variants : []);
+                                        for (var vi = 0; vi < vArr.length; vi++) {
+                                            var vTxt = stripHtml((vArr[vi] && (vArr[vi].content || vArr[vi].text || vArr[vi].value)) || vArr[vi] || '');
+                                            if (vTxt) olyOpts.push(vTxt);
+                                        }
+                                    }
+                                    if (stText || olyOpts.length > 0) {
+                                        var oTask = { number: String(tasks.length + 1), text: stText || ('Задание ' + (tasks.length + 1)) };
+                                        if (olyOpts.length > 0) oTask.options = olyOpts;
+                                        tasks.push(oTask);
+                                    }
+                                }
+                            }
+                            if (tasks.length > 0) source = 'olymponline_api';
+                        }
+                    } catch (e) {}
+                }
+            }
+
             function collectDeepText(root) {
                 if (!root) return '';
                 var chunks = [];
@@ -2330,6 +2381,12 @@ private fun buildCdzExtractionJs(nonce: String): String {
                 var selectors = [
                     'msh-player-app-task',
                     '[class*="Msh_player_content"]',
+                    '[class*="Statement"]',
+                    '[class*="statement"]',
+                    '[class*="TaskContent"]',
+                    '[class*="TaskBody"]',
+                    '[class*="OlympiadTask"]',
+                    '[data-qa*="task"]',
                     '[data-testid*="question"]',
                     '[data-testid*="task"]',
                     '[class*="exercise"]',

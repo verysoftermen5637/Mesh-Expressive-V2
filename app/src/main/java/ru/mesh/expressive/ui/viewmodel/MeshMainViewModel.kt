@@ -42,7 +42,7 @@ import ru.mesh.expressive.data.repository.MoskvenokRepository
 import ru.mesh.expressive.data.repository.MoskvenokUiState
 
 enum class MainTab {
-    DASHBOARD, SCHEDULE, HOMEWORK, MARKS, EXAMS, GIFTS, RATING, CLASSMATES, CIRCLES, SOFT_SKILLS, WORKBOOK, ATTENDANCE, MEALS, MOSKVENOK, PORTFOLIO, GRADEBOOK, STUDENT_CARD, EVENTS_FEED, SETTINGS, AUTH
+    DASHBOARD, SCHEDULE, HOMEWORK, MARKS, EXAMS, GIFTS, RATING, CLASSMATES, CIRCLES, SOFT_SKILLS, WORKBOOK, ATTENDANCE, MEALS, MOSKVENOK, PORTFOLIO, VZLET_OLYMPIADS, GRADEBOOK, STUDENT_CARD, EVENTS_FEED, SETTINGS, AUTH
 }
 
 data class CdzSolveLaunch(
@@ -1128,6 +1128,13 @@ class MeshMainViewModel(
     }
 
     fun selectTab(tab: MainTab) {
+        if (tab == MainTab.VZLET_OLYMPIADS) {
+            openTestInAppBrowser(
+                url = "https://mo.olymponline.ru/",
+                title = "Олимпиады Взлёт",
+            )
+            return
+        }
         if (!isCollegeRegion.value && (tab == MainTab.GRADEBOOK || tab == MainTab.STUDENT_CARD)) {
             return
         }
@@ -1815,6 +1822,7 @@ class MeshMainViewModel(
             Triple(MainTab.MEALS, "Питание", "Столовая, баланс, буфет"),
             Triple(MainTab.MOSKVENOK, "Москвёнок", "Карта, QR, проход в школу, id.mos.ru"),
             Triple(MainTab.PORTFOLIO, "Портфолио", "Достижения, грамоты, олимпиады"),
+            Triple(MainTab.VZLET_OLYMPIADS, "Олимпиады Взлёт", "Взлёт, ВсОШ, Подмосковная олимпиада, задания онлайн, mo.olymponline.ru"),
             Triple(MainTab.SETTINGS, "Настройки", "Оформление, тема, профиль, обои")
         ).let { base ->
             if (isCollegeRegion.value) {
@@ -2111,6 +2119,7 @@ class MeshMainViewModel(
             MainTab.SOFT_SKILLS,
             MainTab.WORKBOOK,
             MainTab.PORTFOLIO,
+            MainTab.VZLET_OLYMPIADS,
             MainTab.GIFTS,
             MainTab.RATING,
             MainTab.GRADEBOOK,

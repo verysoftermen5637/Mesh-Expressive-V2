@@ -464,6 +464,7 @@ fun MeshMainApp(
     val achievementServices = remember {
         listOf(
             DrawerEntry(MainTab.PORTFOLIO, "Портфолио и Экзамены", Icons.Rounded.MilitaryTech),
+            DrawerEntry(MainTab.VZLET_OLYMPIADS, "Олимпиады Взлёт", Icons.Rounded.EmojiEvents),
             DrawerEntry(MainTab.GIFTS, "Подарки и Звёзды", Icons.Rounded.CardGiftcard),
             DrawerEntry(MainTab.RATING, "Рейтинг успеваемости", Icons.Rounded.EmojiEvents)
         )
@@ -491,7 +492,7 @@ fun MeshMainApp(
         }
     }
     val filteredAchievementServices = remember(achievementServices, drawerVisibleTabs) {
-        achievementServices.filter { it.tab in drawerVisibleTabs }
+        achievementServices.filter { it.tab == MainTab.VZLET_OLYMPIADS || it.tab in drawerVisibleTabs }
     }
     val filteredSystemServices = remember(systemServices, drawerVisibleTabs) {
         systemServices.filter { it.tab == MainTab.AUTH || it.tab == MainTab.SETTINGS || it.tab in drawerVisibleTabs }
@@ -1040,6 +1041,7 @@ fun MeshMainApp(
                                         MainTab.MARKS -> "Оценки"
                                         MainTab.EXAMS -> "Портфолио и Экзамены"
                                         MainTab.PORTFOLIO -> "Портфолио и Экзамены"
+                                        MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
                                         MainTab.GIFTS -> "Подарки и Звезды"
                                         MainTab.CLASSMATES -> "Мой класс"
                                         MainTab.CIRCLES -> "Кружки и секции"
@@ -1268,6 +1270,7 @@ fun MeshMainApp(
                             MainTab.MARKS -> MarksScreen(viewModel = viewModel)
                             MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
                             MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
+                            MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
                             MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
                             MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
                             MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)
@@ -1309,6 +1312,7 @@ fun MeshMainApp(
                             )
                             MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
                             MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
+                            MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
                             MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
                             MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
                             MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)
@@ -1738,6 +1742,7 @@ private fun tabTitle(tab: MainTab): String = when (tab) {
     MainTab.MARKS -> "Оценки"
     MainTab.EXAMS -> "Портфолио и Экзамены"
     MainTab.PORTFOLIO -> "Портфолио и Экзамены"
+    MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
     MainTab.GIFTS -> "Звезды и подарки"
     MainTab.CLASSMATES -> "Мой класс"
     MainTab.CIRCLES -> "Кружки и секции"
@@ -1771,6 +1776,7 @@ private fun TabScreenContent(
         MainTab.MARKS -> MarksScreen(viewModel = viewModel)
         MainTab.EXAMS -> PortfolioScreen(viewModel = viewModel, initialTabIndex = 3)
         MainTab.PORTFOLIO -> PortfolioScreen(viewModel = viewModel)
+        MainTab.VZLET_OLYMPIADS -> PortfolioScreen(viewModel = viewModel)
         MainTab.GIFTS -> GiftsScreen(viewModel = viewModel)
         MainTab.CLASSMATES -> ClassmatesScreen(viewModel = viewModel)
         MainTab.CIRCLES -> CirclesScreen(viewModel = viewModel)
