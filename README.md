@@ -1,13 +1,13 @@
-# Дневник МЭШ Expressive
+# Mesh Expressive V2
 
-Быстрый, приватный клиент Московской электронной школы в дизайн-системе Material Design 3 Expressive с нулевым количеством встроенных трекеров.
+Быстрый, приватный клиент Московской электронной школы и ФГИС «Моя школа» (регион МО и др.) в дизайн-системе Material Design 3 Expressive с нулевым количеством встроенных трекеров.
 
-[![Последний релиз](https://img.shields.io/github/v/release/ametistik1337/mesh_expressive?label=версия&color=2563EB)](https://github.com/ametistik1337/mesh_expressive/releases/latest)
+[![Последний релиз](https://img.shields.io/github/v/release/verysoftermen5637/Mesh-Expressive-V2-1.0.0?label=версия&color=2563EB)](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0/releases/latest)
 [![Платформа](https://img.shields.io/badge/Платформа-Android_8.0+-3DDC84.svg)](https://www.android.com/)
-[![Kotlin](https://img.shields.io/badge/Kotlin-2.0-7F52FF.svg)](https://kotlinlang.org/)
+[![Kotlin](https://img.shields.io/badge/Kotlin-1.9-7F52FF.svg)](https://kotlinlang.org/)
 [![Compose](https://img.shields.io/badge/Jetpack_Compose-Material3_Expressive-4285F4.svg)](https://developer.android.com/jetpack/compose)
-[![Трекеры](https://img.shields.io/badge/Трекеры-0-00C853.svg)](https://github.com/ametistik1337)
-[![semi vibecoded by gemini](https://img.shields.io/badge/semi--vibecoded-by_gemini-7B1FA2.svg)](https://github.com/ametistik1337)
+[![Трекеры](https://img.shields.io/badge/Трекеры-0-00C853.svg)](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0)
+[![Автор](https://img.shields.io/badge/Автор-verysoftermen5637-181717.svg)](https://github.com/verysoftermen5637)
 [![Лицензия](https://img.shields.io/badge/Лицензия-MIT-gray.svg)](LICENSE)
 
 ---
@@ -40,9 +40,10 @@
 - Точные секунды выставления оценок и дедлайнов.
 - Автоматический расчет производственного календаря и шторка графика каникул.
 
-### Домашние задания
+### Домашние задания и ЦДЗ
 - Компактный список заданий с центрированными фильтрами: «На завтра», «Все», «Невыполненные», «с ЦДЗ».
-- Встроенное решение тестов ЦДЗ прямо в приложении без перехода в браузер.
+- Встроенное нативное решение тестов ЦДЗ (`uchebnik.mos.ru`, Облако знаний / Физикон) и ФГИС «Моя школа» / БЦОК для региона МО (`authedu.mosreg.ru` -> `gosuslugi.ru/edu-content` -> `academy-content.apkpro.ru` / `TestingPlayer`) прямо в приложении.
+- Обход мобильного ограничения Госуслуг на смартфонах (`DESKTOP_WEBVIEW_UA`) и встроенное окно входа ЕСИА без требования установки отдельного приложения «Госуслуги Моя школа».
 - Загрузка решений (фото, документы) через официальный эндпоинт вложений с системным пикером файлов.
 
 ### Деанонимизация рейтинга класса
@@ -65,11 +66,11 @@
 
 ## Архитектура и стек
 
-- Язык: Kotlin 2.0
+- Язык: Kotlin 1.9
 - UI: Jetpack Compose, Material Design 3 Expressive
 - Архитектура: MVVM, unidirectional data flow (UDF), Kotlin Coroutines & StateFlow
-- Сеть: Retrofit, OkHttp, GSON
-- Хранилище: Защищенный локальный кэш (EncryptedSharedPreferences / SessionManager)
+- Сеть: Retrofit, OkHttp, Gson
+- Хранилище: Защищенный локальный кэш (`EncryptedSharedPreferences` / `SessionManager`)
 - Сборка: Gradle (Kotlin DSL)
 
 ---
@@ -77,10 +78,10 @@
 ## Сборка и установка
 
 ```bash
-git clone https://github.com/ametistik1337/mesh_expressive.git
-cd mesh_expressive
+git clone https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0.git
+cd Mesh-Expressive-V2-1.0.0
 ./gradlew assembleRelease
 ```
 
 Готовый APK находится по пути:
-`app/build/outputs/apk/release/app-release.apk`
+`app/build/outputs/apk/release/app-release.apk` или в разделе [Releases](https://github.com/verysoftermen5637/Mesh-Expressive-V2-1.0.0/releases/latest).
