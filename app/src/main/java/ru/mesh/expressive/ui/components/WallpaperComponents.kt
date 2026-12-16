@@ -302,11 +302,23 @@ fun Modifier.cardBackdropBlur(
     shape: Shape,
     extraOffsetY: () -> Float = { 0f }
 ): Modifier = composed {
+    val ultra = ru.mesh.expressive.ui.theme.LocalUltraCustom.current
+    val isDark = ru.mesh.expressive.ui.theme.LocalIsDarkTheme.current
+    val borderStroke = ru.mesh.expressive.ui.theme.ultraCardBorderStroke(
+        config = ultra,
+        colorScheme = MaterialTheme.colorScheme,
+        darkTheme = isDark,
+    )
+    val withBorder = if (borderStroke != null) {
+        this.border(borderStroke, shape)
+    } else {
+        this
+    }
     val state = LocalBlurredWallpaper.current
-    val bmp = state.androidBitmap ?: return@composed this
+    val bmp = state.androidBitmap ?: return@composed withBorder
     var posX by remember { mutableFloatStateOf(0f) }
     var posY by remember { mutableFloatStateOf(0f) }
-    this
+    withBorder
         .onGloballyPositioned { coords ->
             val p = coords.positionInRoot()
             posX = p.x

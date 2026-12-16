@@ -119,6 +119,7 @@ fun SettingsScreen(
     val isCollegeRegion by viewModel.isCollegeRegion.collectAsState()
     val cookieSessionLogin by viewModel.cookieSessionLogin.collectAsState()
     val customClubs by viewModel.customClubs.collectAsState()
+    val ultraCustomConfig by viewModel.ultraCustomConfig.collectAsState()
 
     val notifPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -141,6 +142,7 @@ fun SettingsScreen(
     var showGpaTargetDialog by remember { mutableStateOf(false) }
     var showCustomClubDialog by remember { mutableStateOf(false) }
     var editingClub by remember { mutableStateOf<ru.mesh.expressive.data.model.CustomClubItem?>(null) }
+    var showUltraStyleStudio by remember { mutableStateOf(false) }
 
     val wallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -431,6 +433,23 @@ fun SettingsScreen(
         } // end GENERAL top
 
         if (selectedSettingsTab.first == "APPEARANCE") {
+        // Hero-баннер глобальной студии стиля v1.5
+        item {
+            val activePresetLabel = remember(ultraCustomConfig.activePresetId) {
+                ru.mesh.expressive.ui.theme.ULTRA_THEME_PRESETS
+                    .find { it.id == ultraCustomConfig.activePresetId }?.name
+                    ?: "Свой стиль"
+            }
+            ru.mesh.expressive.ui.components.UltraStyleStudioBannerCard(
+                activePresetName = activePresetLabel,
+                activeEffectName = ultraCustomConfig.backgroundEffect.label,
+                onOpenStudio = { showUltraStyleStudio = true },
+                onRandomize = {
+                    viewModel.randomizeUltraStyle()
+                    Toast.makeText(context, "Случайный глобальный стиль применён!", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
         // 3. Section: Внешний вид и интерфейс
         item {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1431,6 +1450,13 @@ fun SettingsScreen(
                 showCustomClubDialog = false
                 editingClub = null
             }
+        )
+    }
+
+    if (showUltraStyleStudio) {
+        ru.mesh.expressive.ui.components.UltraStyleStudioDialog(
+            viewModel = viewModel,
+            onDismiss = { showUltraStyleStudio = false },
         )
     }
 

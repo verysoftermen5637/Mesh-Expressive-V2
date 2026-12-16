@@ -278,6 +278,7 @@ fun CdzNativeScreen(
                             onContinue = viewModel::beginAttempt,
                             onStart = { confirmStart = true },
                             onHistory = viewModel::showHistory,
+                            onOpenInBrowser = onOpenInBrowser,
                         )
                         CdzPhase.Game -> GamePanel(
                             viewModel = viewModel,
@@ -913,6 +914,7 @@ private fun ChoicePanel(
     onContinue: () -> Unit,
     onStart: () -> Unit,
     onHistory: () -> Unit,
+    onOpenInBrowser: (() -> Unit)? = null,
 ) {
     CdzChoicePanelContent(
         attemptCount = viewModel.attemptCount,
@@ -923,6 +925,7 @@ private fun ChoicePanel(
         onStart = onStart,
         onHistory = onHistory,
         onRetry = viewModel::openChallenge,
+        onOpenInBrowser = onOpenInBrowser,
     )
 }
 
@@ -936,6 +939,7 @@ internal fun CdzChoicePanelContent(
     onStart: () -> Unit,
     onHistory: () -> Unit,
     onRetry: () -> Unit,
+    onOpenInBrowser: (() -> Unit)? = null,
 ) {
     val statusLine = when {
         attemptCount > 0 && hasLastAttempt -> "Попыток: $attemptCount · есть незавершённая"
@@ -1063,6 +1067,19 @@ internal fun CdzChoicePanelContent(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text("История попыток")
+                        }
+                    }
+
+                    if (onOpenInBrowser != null) {
+                        FilledTonalButton(
+                            onClick = onOpenInBrowser,
+                            enabled = !busy,
+                            shape = PillShape,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(46.dp),
+                        ) {
+                            Text("Открыть во встроенном браузере", fontWeight = FontWeight.Medium)
                         }
                     }
                 }

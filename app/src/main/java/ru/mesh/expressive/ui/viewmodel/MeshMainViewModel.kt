@@ -250,6 +250,11 @@ class MeshMainViewModel(
     private val _dockOpacity = MutableStateFlow(sessionManager.dockOpacity)
     val dockOpacity: StateFlow<Float> = _dockOpacity.asStateFlow()
 
+    private val _ultraCustomConfig = MutableStateFlow(
+        ru.mesh.expressive.ui.theme.UltraCustomConfig.fromJsonString(sessionManager.ultraCustomJson)
+    )
+    val ultraCustomConfig: StateFlow<ru.mesh.expressive.ui.theme.UltraCustomConfig> = _ultraCustomConfig.asStateFlow()
+
     val isCollegeRegion: StateFlow<Boolean> = RegionRegistry.activeRegionFlow
         .map { it.isCollege }
         .stateIn(
@@ -1605,6 +1610,68 @@ class MeshMainViewModel(
         val clamped = alpha.coerceIn(0.35f, 1f)
         sessionManager.dockOpacity = clamped
         _dockOpacity.value = clamped
+    }
+
+    fun updateUltraCustom(transform: (ru.mesh.expressive.ui.theme.UltraCustomConfig) -> ru.mesh.expressive.ui.theme.UltraCustomConfig) {
+        val updated = transform(_ultraCustomConfig.value)
+        sessionManager.ultraCustomJson = updated.toJsonString()
+        _ultraCustomConfig.value = updated
+    }
+
+    fun applyUltraThemePreset(preset: ru.mesh.expressive.ui.theme.UltraThemePreset) {
+        setThemeMode(preset.themeMode)
+        toggleAmoledDark(preset.amoledDark)
+        setAccentPreset(preset.accentPresetId, preset.customAccentArgb)
+        toggleTranslucentCards(preset.translucentCards)
+        setCardOpacity(preset.cardOpacity)
+        setDockOpacity(preset.dockOpacity)
+        sessionManager.ultraCustomJson = preset.config.toJsonString()
+        _ultraCustomConfig.value = preset.config
+    }
+
+    fun randomizeUltraStyle() {
+        val (accent, cfg) = ru.mesh.expressive.ui.theme.randomizeUltraConfig()
+        setAccentPreset(accent.id)
+        toggleTranslucentCards(true)
+        setCardOpacity(0.76f)
+        setDockOpacity(0.88f)
+        sessionManager.ultraCustomJson = cfg.toJsonString()
+        _ultraCustomConfig.value = cfg
+    }
+
+    fun resetUltraStyle() {
+        val def = ru.mesh.expressive.ui.theme.UltraCustomConfig.DEFAULT
+        sessionManager.ultraCustomJson = def.toJsonString()
+        _ultraCustomConfig.value = def
+        toggleTranslucentCards(false)
+        setCardOpacity(0.75f)
+        setDockOpacity(1f)
+    }
+
+    fun buildCurrentUltraStyleCode(): String {
+        return ru.mesh.expressive.ui.theme.exportUltraStyleCode(
+            themeMode = _themeMode.value,
+            amoledDark = _isAmoledDark.value,
+            accentPresetId = _accentPresetId.value,
+            customAccentArgb = _customAccentArgb.value,
+            translucentCards = _isTranslucentCards.value,
+            cardOpacity = _cardOpacity.value,
+            dockOpacity = _dockOpacity.value,
+            config = _ultraCustomConfig.value,
+        )
+    }
+
+    fun applyImportedUltraStyleCode(rawCode: String): Boolean {
+        val parsed = ru.mesh.expressive.ui.theme.importUltraStyleCode(rawCode) ?: return false
+        setThemeMode(parsed.themeMode)
+        toggleAmoledDark(parsed.amoledDark)
+        setAccentPreset(parsed.accentPresetId, parsed.customAccentArgb)
+        toggleTranslucentCards(parsed.translucentCards)
+        setCardOpacity(parsed.cardOpacity)
+        setDockOpacity(parsed.dockOpacity)
+        sessionManager.ultraCustomJson = parsed.config.toJsonString()
+        _ultraCustomConfig.value = parsed.config
+        return true
     }
 
     fun setDockTabs(tabs: List<MainTab>) {

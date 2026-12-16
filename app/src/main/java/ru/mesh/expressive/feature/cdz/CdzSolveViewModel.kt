@@ -132,8 +132,26 @@ class CdzSolveViewModel(
         viewModelScope.launch {
             busy = true
             try {
+                val derivedPage = CdzSolveClient.derivePageUrl(startUrl)
+                val effectiveUrl = derivedPage ?: startUrl
+                val lowEffective = effectiveUrl.lowercase(java.util.Locale.ROOT)
+                val isDirectExternalWebPlayer =
+                    lowEffective.contains("uchi.ru/tsok") ||
+                        lowEffective.contains("/01math") ||
+                        lowEffective.contains("skysmart.ru") ||
+                        lowEffective.contains("yaklass.ru") ||
+                        lowEffective.contains("foxford.ru") ||
+                        lowEffective.contains("lecta.rosuchebnik.ru") ||
+                        lowEffective.contains("resh.edu.ru") ||
+                        lowEffective.contains("prosv.ru") ||
+                        lowEffective.contains("olymponline.ru")
+                if (isDirectExternalWebPlayer) {
+                    webFallbackUrl = effectiveUrl
+                    autoOpenWebUrl = effectiveUrl
+                    return@launch
+                }
                 val derivedChallenge = CdzSolveClient.challengeOf(startUrl)
-                    ?: CdzSolveClient.derivePageUrl(startUrl)?.let { CdzSolveClient.challengeOf(it) }
+                    ?: derivedPage?.let { CdzSolveClient.challengeOf(it) }
                 if (derivedChallenge == null && CdzFizikonClient.isFizikonUrl(startUrl)) {
                     val fiz = CdzFizikonClient.open(app, sessionManager, startUrl)
                     fizikonClient = fiz
@@ -220,9 +238,13 @@ class CdzSolveViewModel(
                 throw cancelled
             } catch (failure: Exception) {
                 val msg = failure.message ?: "Не удалось начать попытку."
-                val isRegional = runCatching { sessionManager.getActiveRegion().isRegionalFgisMesh }
-                    .getOrDefault(false)
-                if (isRegional && (msg.contains("HTTP 500") || msg.contains("HTTP 401") || msg.contains("HTTP 403"))) {
+                val shouldFallbackToWeb = msg.contains("HTTP 500") ||
+                    msg.contains("HTTP 401") ||
+                    msg.contains("HTTP 403") ||
+                    msg.contains("HTTP 404") ||
+                    msg.contains("HTTP 502") ||
+                    msg.contains("HTTP 503")
+                if (shouldFallbackToWeb) {
                     webFallbackUrl = startUrl
                     autoOpenWebUrl = startUrl
                 }

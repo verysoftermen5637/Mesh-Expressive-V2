@@ -491,4 +491,46 @@ class CdzApkproClientTest {
         val extractJs = ru.mesh.expressive.feature.cdz.buildGeminiExtractLastResponseJs()
         assertTrue(extractJs.contains("model-response"))
     }
+
+    @Test
+    fun `UltraCustomEngine presets, JSON round-trip, MESH1 share code, typography and shapes work`() {
+        val presets = ru.mesh.expressive.ui.theme.ULTRA_THEME_PRESETS
+        assertEquals(12, presets.size)
+        assertEquals(12, presets.map { it.id }.toSet().size)
+
+        val cyber = presets.first { it.id == "CYBERPUNK_2077" }
+        val json = cyber.config.toJsonString()
+        val parsed = ru.mesh.expressive.ui.theme.UltraCustomConfig.fromJsonString(json)
+        assertEquals(cyber.config, parsed)
+
+        val code = ru.mesh.expressive.ui.theme.exportUltraStyleCode(
+            themeMode = cyber.themeMode,
+            amoledDark = cyber.amoledDark,
+            accentPresetId = cyber.accentPresetId,
+            customAccentArgb = cyber.customAccentArgb ?: 0xFF00E5FF.toInt(),
+            translucentCards = cyber.translucentCards,
+            cardOpacity = cyber.cardOpacity,
+            dockOpacity = cyber.dockOpacity,
+            config = cyber.config,
+        )
+        assertTrue(code.startsWith("MESH1:"))
+        val imported = ru.mesh.expressive.ui.theme.importUltraStyleCode(code)
+        assertNotNull(imported)
+        assertEquals(cyber.config, imported!!.config)
+        assertEquals(cyber.accentPresetId, imported.accentPresetId)
+        assertEquals(cyber.themeMode, imported.themeMode)
+        assertEquals(cyber.amoledDark, imported.amoledDark)
+
+        assertNull(ru.mesh.expressive.ui.theme.importUltraStyleCode("INVALID:abc"))
+
+        val (randAccent, randCfg) = ru.mesh.expressive.ui.theme.randomizeUltraConfig(seed = 42L)
+        assertTrue(randAccent.id.isNotBlank())
+        assertTrue(randCfg.fontScale in 0.85f..1.20f)
+        assertTrue(randCfg.backgroundIntensity in 0.1f..1.0f)
+
+        val typo = ru.mesh.expressive.ui.theme.buildUltraTypography(cyber.config)
+        assertNotNull(typo.bodyLarge)
+        val shapes = ru.mesh.expressive.ui.theme.buildUltraShapes(cyber.config)
+        assertNotNull(shapes.large)
+    }
 }

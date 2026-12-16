@@ -189,17 +189,73 @@ fun ExpressiveMarkPlaque(
     val scaleAnim = remember { Animatable(1f) }
 
     val isDark = ru.mesh.expressive.ui.theme.LocalIsDarkTheme.current
+    val ultra = ru.mesh.expressive.ui.theme.LocalUltraCustom.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryContainerColor = MaterialTheme.colorScheme.primaryContainer
     val isPt = mark.isPoint || !mark.pointDate.isNullOrBlank() || mark.rawValue.endsWith(".") || mark.rawValue == "."
     val isExpired = mark.isPointExpired
     val effVal = mark.effectiveValue
 
-    val (bgColor, textColor, borderColor) = getMarkPlaqueColors(
+    val (baseBg, baseText, baseBorder) = getMarkPlaqueColors(
         rawValue = mark.rawValue,
         numericValue = mark.value,
         isPoint = isPt,
         isExpired = isExpired,
         isDark = isDark
     )
+    val (bgColor, textColor, paletteBorder) = when (ultra.markPalette) {
+        UltraMarkPalette.CLASSIC -> Triple(baseBg, baseText, baseBorder)
+        UltraMarkPalette.NEON -> {
+            val neonAccent = when {
+                isPt && isExpired -> Color(0xFFFF3B5C)
+                isPt -> Color(0xFFFFB020)
+                (mark.value ?: 0) >= 5 -> Color(0xFF00F5A0)
+                mark.value == 4 -> Color(0xFF00D9FF)
+                mark.value == 3 -> Color(0xFFFFA726)
+                mark.value != null && mark.value in 1..2 -> Color(0xFFFF3B6B)
+                else -> primaryColor
+            }
+            Triple(
+                if (isDark) Color(0xFF0C1018) else neonAccent.copy(alpha = 0.14f),
+                if (isDark) neonAccent else neonAccent.copy(alpha = 0.95f),
+                neonAccent.copy(alpha = if (isDark) 0.85f else 0.65f),
+            )
+        }
+        UltraMarkPalette.PASTEL -> {
+            val softBg = androidx.compose.ui.graphics.lerp(baseBg, if (isDark) Color(0xFF1F2430) else Color.White, 0.35f)
+            Triple(softBg, baseText.copy(alpha = 0.92f), baseBorder)
+        }
+        UltraMarkPalette.CANDY -> {
+            val candyBg = when {
+                (mark.value ?: 0) >= 5 -> if (isDark) Color(0xFF064E3B) else Color(0xFFD1FAE5)
+                mark.value == 4 -> if (isDark) Color(0xFF0C4A6E) else Color(0xFFE0F2FE)
+                mark.value == 3 -> if (isDark) Color(0xFF78350F) else Color(0xFFFEF3C7)
+                mark.value != null && mark.value in 1..2 -> if (isDark) Color(0xFF881337) else Color(0xFFFFE4E6)
+                else -> baseBg
+            }
+            val candyTxt = when {
+                (mark.value ?: 0) >= 5 -> if (isDark) Color(0xFF6EE7B7) else Color(0xFF047857)
+                mark.value == 4 -> if (isDark) Color(0xFF7DD3FC) else Color(0xFF0369A1)
+                mark.value == 3 -> if (isDark) Color(0xFFFCD34D) else Color(0xFFB45309)
+                mark.value != null && mark.value in 1..2 -> if (isDark) Color(0xFFFDA4AF) else Color(0xFFBE123C)
+                else -> baseText
+            }
+            Triple(candyBg, candyTxt, baseBorder)
+        }
+        UltraMarkPalette.MONOCHROME -> {
+            Triple(
+                primaryContainerColor.copy(alpha = if ((mark.value ?: 0) >= 5) 1f else 0.72f),
+                MaterialTheme.colorScheme.onPrimaryContainer,
+                if ((mark.value ?: 0) >= 5) primaryColor.copy(alpha = 0.65f) else baseBorder,
+            )
+        }
+    }
+    val borderColor = paletteBorder ?: if (ultra.markGlowEnabled) {
+        textColor.copy(alpha = if (isDark) 0.65f else 0.45f)
+    } else {
+        null
+    }
+    val plaqueShape = ultraMarkShapeFor(ultra.markShape, cornerRadius)
 
     val displayVal = formatMarkBadgeText(
         rawValue = mark.rawValue,
@@ -227,7 +283,7 @@ fun ExpressiveMarkPlaque(
                 scaleX = scaleAnim.value
                 scaleY = scaleAnim.value
             }
-            .clip(RoundedCornerShape(cornerRadius))
+            .clip(plaqueShape)
             .pointerInput(onClick) {
                 if (onClick != null) {
                     detectTapGestures(
@@ -253,9 +309,9 @@ fun ExpressiveMarkPlaque(
                     )
                 }
             },
-        shape = RoundedCornerShape(cornerRadius),
+        shape = plaqueShape,
         color = bgColor,
-        border = borderColor?.let { BorderStroke(1.dp, it) }
+        border = borderColor?.let { BorderStroke(if (ultra.markGlowEnabled || ultra.markPalette == UltraMarkPalette.NEON) 1.35.dp else 1.dp, it) }
     ) {
         Box(
             modifier = Modifier.fillMaxSize(),

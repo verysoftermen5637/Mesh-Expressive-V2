@@ -561,6 +561,10 @@ class SessionManager(context: Context) {
         get() = prefs.getFloat("dock_opacity", 1f)
         set(value) = prefs.edit().putFloat("dock_opacity", value).apply()
 
+    var ultraCustomJson: String
+        get() = prefs.getString("ultra_custom_config_v15", "") ?: ""
+        set(value) = prefs.edit().putString("ultra_custom_config_v15", value).apply()
+
     var dockTabsOrder: String
         get() = prefs.getString("dock_tabs_order", "DASHBOARD,SCHEDULE,HOMEWORK,MARKS")
             ?: "DASHBOARD,SCHEDULE,HOMEWORK,MARKS"

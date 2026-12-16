@@ -77,6 +77,7 @@ fun MeshExpressiveTheme(
     translucentCards: Boolean = false,
     cardAlpha: Float = 0.75f,
     hasWallpaper: Boolean = false,
+    ultraConfig: UltraCustomConfig = UltraCustomConfig.DEFAULT,
     content: @Composable () -> Unit
 ) {
     val baseColorScheme = when {
@@ -116,31 +117,50 @@ fun MeshExpressiveTheme(
         baseColorScheme
     }
 
-    val translucentColorScheme = if (translucentCards) {
-        val clampedAlpha = cardAlpha.coerceIn(0.35f, 1f)
-        amoledColorScheme.copy(
-            surfaceContainerLowest = amoledColorScheme.surfaceContainerLowest.copy(alpha = clampedAlpha),
-            surfaceContainerLow = amoledColorScheme.surfaceContainerLow.copy(alpha = clampedAlpha),
-            surfaceContainer = amoledColorScheme.surfaceContainer.copy(alpha = clampedAlpha),
-            surfaceContainerHigh = amoledColorScheme.surfaceContainerHigh.copy(alpha = clampedAlpha),
-            surfaceContainerHighest = amoledColorScheme.surfaceContainerHighest.copy(alpha = clampedAlpha),
-            surfaceVariant = amoledColorScheme.surfaceVariant.copy(alpha = clampedAlpha),
-            primaryContainer = amoledColorScheme.primaryContainer.copy(alpha = clampedAlpha),
-            secondaryContainer = amoledColorScheme.secondaryContainer.copy(alpha = clampedAlpha),
-            tertiaryContainer = amoledColorScheme.tertiaryContainer.copy(alpha = clampedAlpha),
-            errorContainer = amoledColorScheme.errorContainer.copy(alpha = clampedAlpha)
+    val ultraColorScheme = applyUltraColorTransforms(amoledColorScheme, ultraConfig, darkTheme)
+
+    val effectiveTranslucent = translucentCards || ultraConfig.hasActiveAmbientBackground
+    val translucentColorScheme = if (effectiveTranslucent) {
+        val rawAlpha = if (translucentCards) cardAlpha else 0.84f
+        val clampedAlpha = rawAlpha.coerceIn(0.35f, 1f)
+        ultraColorScheme.copy(
+            surfaceContainerLowest = ultraColorScheme.surfaceContainerLowest.copy(alpha = clampedAlpha),
+            surfaceContainerLow = ultraColorScheme.surfaceContainerLow.copy(alpha = clampedAlpha),
+            surfaceContainer = ultraColorScheme.surfaceContainer.copy(alpha = clampedAlpha),
+            surfaceContainerHigh = ultraColorScheme.surfaceContainerHigh.copy(alpha = clampedAlpha),
+            surfaceContainerHighest = ultraColorScheme.surfaceContainerHighest.copy(alpha = clampedAlpha),
+            surfaceVariant = ultraColorScheme.surfaceVariant.copy(alpha = clampedAlpha),
+            primaryContainer = ultraColorScheme.primaryContainer.copy(alpha = clampedAlpha),
+            secondaryContainer = ultraColorScheme.secondaryContainer.copy(alpha = clampedAlpha),
+            tertiaryContainer = ultraColorScheme.tertiaryContainer.copy(alpha = clampedAlpha),
+            errorContainer = ultraColorScheme.errorContainer.copy(alpha = clampedAlpha)
         )
     } else {
-        amoledColorScheme
+        ultraColorScheme
     }
 
-    val colorScheme = if (hasWallpaper) {
+    val colorScheme = if (hasWallpaper || ultraConfig.hasActiveAmbientBackground) {
         translucentColorScheme.copy(
             background = Color.Transparent,
             surface = Color.Transparent
         )
     } else {
         translucentColorScheme
+    }
+
+    val ultraTypography = androidx.compose.runtime.remember(
+        ultraConfig.fontStyle,
+        ultraConfig.fontScale,
+        ultraConfig.letterSpacing,
+        ultraConfig.boldHeaders,
+    ) {
+        buildUltraTypography(ultraConfig)
+    }
+    val ultraShapes = androidx.compose.runtime.remember(
+        ultraConfig.shapeStyle,
+        ultraConfig.cornerScale,
+    ) {
+        buildUltraShapes(ultraConfig)
     }
 
     val view = LocalView.current
@@ -175,10 +195,13 @@ fun MeshExpressiveTheme(
     @Suppress("DEPRECATION")
     androidx.compose.runtime.CompositionLocalProvider(
         androidx.compose.material.ripple.LocalRippleTheme provides customRippleTheme,
-        LocalIsDarkTheme provides darkTheme
+        LocalIsDarkTheme provides darkTheme,
+        LocalUltraCustom provides ultraConfig,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,
+            typography = ultraTypography,
+            shapes = ultraShapes,
             content = content
         )
     }

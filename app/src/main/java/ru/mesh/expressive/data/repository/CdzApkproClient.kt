@@ -754,7 +754,8 @@ class CdzApkproClient private constructor(
                     ?: throw CdzSolveException("Некорректный ответ Госуслуг при проверке доступа.")
                 parseGosuslugiInternalLink(json)
                     ?: throw CdzApkproWebOnlyException(
-                        "Госуслуги не выдали прямую ссылку на контент (возможно, нужно выбрать ребёнка или роль). Откройте во встроенном браузере.",
+                        message = "Госуслуги не выдали прямую ссылку на контент (возможно, нужно выбрать ребёнка или роль). Откройте во встроенном браузере.",
+                        externalUrl = getAccessUrl,
                     )
             }
 

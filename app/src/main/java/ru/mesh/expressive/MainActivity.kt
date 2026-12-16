@@ -194,6 +194,7 @@ class MainActivity : ComponentActivity() {
             val wallpaperBlur by mainViewModel.wallpaperBlur.collectAsState()
             val isTranslucentCards by mainViewModel.isTranslucentCards.collectAsState()
             val cardOpacity by mainViewModel.cardOpacity.collectAsState()
+            val ultraCustomConfig by mainViewModel.ultraCustomConfig.collectAsState()
             var rootBoxSize by remember { mutableStateOf(androidx.compose.ui.unit.IntSize.Zero) }
             val blurredWallpaperState = ru.mesh.expressive.ui.components.rememberBlurredWallpaperState(
                 wallpaperPath = wallpaperPath,
@@ -215,7 +216,8 @@ class MainActivity : ComponentActivity() {
                     wallpaperAccentArgb = wallpaperAccentArgb,
                     translucentCards = isTranslucentCards,
                     cardAlpha = cardOpacity,
-                    hasWallpaper = !wallpaperPath.isNullOrBlank()
+                    hasWallpaper = !wallpaperPath.isNullOrBlank(),
+                    ultraConfig = ultraCustomConfig,
                 ) {
                     CompositionLocalProvider(
                         ru.mesh.expressive.ui.components.LocalSpringPhysicsEnabled provides enableSpringPhysics,
@@ -223,6 +225,11 @@ class MainActivity : ComponentActivity() {
                         ru.mesh.expressive.ui.components.LocalBlurredWallpaper provides blurredWallpaperState,
                         ru.mesh.expressive.ui.components.LocalLiveBackdropBlur provides liveBackdropBlurState
                     ) {
+                        val ambientBaseColor = when {
+                            useDarkTheme && isAmoledDark -> Color.Black
+                            useDarkTheme -> Color(0xFF0E1016)
+                            else -> Color(0xFFF6F7FB)
+                        }
                         Surface(
                             modifier = Modifier.fillMaxSize(),
                             color = MaterialTheme.colorScheme.background
@@ -240,6 +247,16 @@ class MainActivity : ComponentActivity() {
                                         isDarkTheme = useDarkTheme
                                     )
                                 }
+                                if (ultraCustomConfig.hasActiveAmbientBackground) {
+                                    ru.mesh.expressive.ui.components.UltraAmbientBackground(
+                                        effect = ultraCustomConfig.backgroundEffect,
+                                        intensity = ultraCustomConfig.backgroundIntensity,
+                                        speed = ultraCustomConfig.backgroundSpeed,
+                                        baseColor = ambientBaseColor,
+                                        hasPhotoWallpaper = !wallpaperPath.isNullOrBlank(),
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                                 MeshMainApp(
                                     viewModel = mainViewModel,
                                     isMonetEnabled = isMonetEnabled,
@@ -248,6 +265,12 @@ class MainActivity : ComponentActivity() {
                                         sessionManager.isMonetEnabled = it
                                     }
                                 )
+                                if (ultraCustomConfig.edgeGlowStyle != ru.mesh.expressive.ui.theme.UltraEdgeGlowStyle.NONE) {
+                                    ru.mesh.expressive.ui.components.UltraEdgeGlowOverlay(
+                                        style = ultraCustomConfig.edgeGlowStyle,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -1050,36 +1073,92 @@ fun MeshMainApp(
                         CenterAlignedTopAppBar(
                             windowInsets = WindowInsets(0, 0, 0, 0),
                             title = {
-                                Text(
-                                    text = when (currentTab) {
-                                        MainTab.DASHBOARD -> if (isRegionalMo) "Моя школа МО" else "Дневник МЭШ"
-                                        MainTab.SCHEDULE -> "Расписание"
-                                        MainTab.HOMEWORK -> "Задания"
-                                        MainTab.MARKS -> "Оценки"
-                                        MainTab.EXAMS -> "Портфолио и Экзамены"
-                                        MainTab.PORTFOLIO -> "Портфолио и Экзамены"
-                                        MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
-                                        MainTab.MO_HUB -> "Центр МО"
-                                        MainTab.GIFTS -> "Подарки и Звезды"
-                                        MainTab.CLASSMATES -> "Мой класс"
-                                        MainTab.CIRCLES -> "Кружки и секции"
-                                        MainTab.SOFT_SKILLS -> "Учебные навыки"
-                                        MainTab.WORKBOOK -> "Электронная тетрадь"
-                                        MainTab.RATING -> "Рейтинг"
-                                        MainTab.ATTENDANCE -> "Посещаемость"
-                                        MainTab.MEALS -> "Москвёнок"
-                                        MainTab.MOSKVENOK -> "Карта «Москвёнок»"
-                                        MainTab.EVENTS_FEED -> "Лента событий"
-                                        MainTab.GRADEBOOK -> "Зачетная книжка"
-                                        MainTab.STUDENT_CARD -> "Студенческий билет"
-                                        MainTab.SETTINGS -> "Настройки"
-                                        MainTab.AUTH -> "Авторизация"
-                                    },
-                                    fontWeight = FontWeight.Bold,
-                                    style = MaterialTheme.typography.titleLarge,
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                )
+                                val ultraHeader = ru.mesh.expressive.ui.theme.LocalUltraCustom.current
+                                val rawTabTitle = when (currentTab) {
+                                    MainTab.DASHBOARD -> if (isRegionalMo) "Моя школа МО" else "Дневник МЭШ"
+                                    MainTab.SCHEDULE -> "Расписание"
+                                    MainTab.HOMEWORK -> "Задания"
+                                    MainTab.MARKS -> "Оценки"
+                                    MainTab.EXAMS -> "Портфолио и Экзамены"
+                                    MainTab.PORTFOLIO -> "Портфолио и Экзамены"
+                                    MainTab.VZLET_OLYMPIADS -> "Олимпиады Взлёт"
+                                    MainTab.MO_HUB -> "Центр МО"
+                                    MainTab.GIFTS -> "Подарки и Звезды"
+                                    MainTab.CLASSMATES -> "Мой класс"
+                                    MainTab.CIRCLES -> "Кружки и секции"
+                                    MainTab.SOFT_SKILLS -> "Учебные навыки"
+                                    MainTab.WORKBOOK -> "Электронная тетрадь"
+                                    MainTab.RATING -> "Рейтинг"
+                                    MainTab.ATTENDANCE -> "Посещаемость"
+                                    MainTab.MEALS -> "Москвёнок"
+                                    MainTab.MOSKVENOK -> "Карта «Москвёнок»"
+                                    MainTab.EVENTS_FEED -> "Лента событий"
+                                    MainTab.GRADEBOOK -> "Зачетная книжка"
+                                    MainTab.STUDENT_CARD -> "Студенческий билет"
+                                    MainTab.SETTINGS -> "Настройки"
+                                    MainTab.AUTH -> "Авторизация"
+                                }
+                                val displayTitle = if (ultraHeader.headerStyle == ru.mesh.expressive.ui.theme.UltraHeaderStyle.TERMINAL) {
+                                    ">_ $rawTabTitle"
+                                } else {
+                                    rawTabTitle
+                                }
+                                val titleContent: @Composable () -> Unit = {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    ) {
+                                        Text(
+                                            text = displayTitle,
+                                            fontWeight = FontWeight.Bold,
+                                            style = if (ultraHeader.headerStyle == ru.mesh.expressive.ui.theme.UltraHeaderStyle.GRADIENT_TEXT) {
+                                                MaterialTheme.typography.titleLarge.copy(
+                                                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                                        colors = listOf(
+                                                            MaterialTheme.colorScheme.primary,
+                                                            MaterialTheme.colorScheme.tertiary,
+                                                        ),
+                                                    ),
+                                                )
+                                            } else {
+                                                MaterialTheme.typography.titleLarge
+                                            },
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                        )
+                                        if (ultraHeader.customHeaderTag.isNotBlank()) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = MaterialTheme.colorScheme.primaryContainer,
+                                            ) {
+                                                Text(
+                                                    text = ultraHeader.customHeaderTag,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
+                                                    maxLines = 1,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                if (ultraHeader.headerStyle == ru.mesh.expressive.ui.theme.UltraHeaderStyle.PILL_BADGE) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.35f),
+                                        ),
+                                    ) {
+                                        Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 5.dp)) {
+                                            titleContent()
+                                        }
+                                    }
+                                } else {
+                                    titleContent()
+                                }
                             },
                             navigationIcon = {
                                 Row(verticalAlignment = Alignment.CenterVertically) {

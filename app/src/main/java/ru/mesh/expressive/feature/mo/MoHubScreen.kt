@@ -68,6 +68,10 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.mesh.expressive.feature.cdz.shareOrOpenCdzPdf
+import ru.mesh.expressive.ui.components.UltraStyleStudioBannerCard
+import ru.mesh.expressive.ui.components.UltraStyleStudioDialog
+import ru.mesh.expressive.ui.components.cardBackdropBlur
+import ru.mesh.expressive.ui.theme.ULTRA_THEME_PRESETS
 import ru.mesh.expressive.ui.viewmodel.MeshMainViewModel
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -79,12 +83,14 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val homeworks by viewModel.homeworkList.collectAsState()
+    val ultraCustomConfig by viewModel.ultraCustomConfig.collectAsState()
 
     var sessionHealth by remember { mutableStateOf(MoHubDataProvider.inspectSessionHealth(viewModel.sessionManager)) }
     var savedPdfs by remember { mutableStateOf(MoHubDataProvider.listSavedCdzPdfs(context)) }
     var diagnostics by remember { mutableStateOf<List<MoServerCheckResult>>(emptyList()) }
     var runningDiag by remember { mutableStateOf(false) }
     var showGeminiDialog by remember { mutableStateOf(false) }
+    var showUltraStyleStudio by remember { mutableStateOf(false) }
 
     // Калькулятор целевой оценки МО
     var avgInput by remember { mutableStateOf("4.20") }
@@ -126,6 +132,23 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 120.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
+        // 0. Студия глобального стиля v1.5
+        item {
+            val activePresetLabel = remember(ultraCustomConfig.activePresetId) {
+                ULTRA_THEME_PRESETS.find { it.id == ultraCustomConfig.activePresetId }?.name
+                    ?: "Свой стиль"
+            }
+            UltraStyleStudioBannerCard(
+                activePresetName = activePresetLabel,
+                activeEffectName = ultraCustomConfig.backgroundEffect.label,
+                onOpenStudio = { showUltraStyleStudio = true },
+                onRandomize = {
+                    viewModel.randomizeUltraStyle()
+                    Toast.makeText(context, "Случайный глобальный стиль применён!", Toast.LENGTH_SHORT).show()
+                },
+            )
+        }
+
         // 1. Карточка статуса сессий МО + Госуслуги + сводка ЦДЗ
         item {
             MoHubCard(title = "Статус сессий МО и ЦДЗ") {
@@ -549,6 +572,13 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
             },
         )
     }
+
+    if (showUltraStyleStudio) {
+        UltraStyleStudioDialog(
+            viewModel = viewModel,
+            onDismiss = { showUltraStyleStudio = false },
+        )
+    }
 }
 
 @Composable
@@ -556,11 +586,14 @@ private fun MoHubCard(
     title: String,
     content: @Composable () -> Unit,
 ) {
+    val cardShape = RoundedCornerShape(22.dp)
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = cardShape,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .cardBackdropBlur(cardShape),
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Text(

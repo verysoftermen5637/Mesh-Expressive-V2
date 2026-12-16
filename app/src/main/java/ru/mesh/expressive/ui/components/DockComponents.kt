@@ -11,6 +11,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -175,10 +176,26 @@ fun ExpressiveCapsuleDock(
     val effectColorSpring = remember { spring<Color>(dampingRatio = 1.0f, stiffness = 1600f) }
     val effectFloatSpring = remember { spring<Float>(dampingRatio = 1.0f, stiffness = 1600f) }
 
-    val borderStroke = BorderStroke(
-        width = 1.dp,
-        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
-    )
+    val ultra = ru.mesh.expressive.ui.theme.LocalUltraCustom.current
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val borderStroke = if (ultra.dockNeonBorder) {
+        BorderStroke(
+            width = 1.4.dp,
+            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                colors = listOf(
+                    primaryColor.copy(alpha = 0.85f),
+                    tertiaryColor.copy(alpha = 0.80f),
+                    primaryColor.copy(alpha = 0.85f),
+                ),
+            ),
+        )
+    } else {
+        BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+        )
+    }
 
     Row(
         modifier = modifier
@@ -256,19 +273,28 @@ fun ExpressiveCapsuleDock(
                     val (activeIcon, inactiveIcon, label) = remember(tab) { mainTabMeta(tab) }
 
                     val pillColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 1f)
-                        } else {
-                            Color.Transparent
+                        targetValue = when {
+                            !isSelected -> Color.Transparent
+                            ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.NEON_RING ->
+                                primaryColor.copy(alpha = 0.14f)
+                            ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GLOW_DOT ->
+                                Color.Transparent
+                            ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GRADIENT_PILL ->
+                                Color.Transparent
+                            else -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 1f)
                         },
                         animationSpec = effectColorSpring,
                         label = "capsulePillColor_${tab.name}"
                     )
                     val contentColor by animateColorAsState(
-                        targetValue = if (isSelected) {
-                            MaterialTheme.colorScheme.onPrimaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
+                        targetValue = when {
+                            !isSelected -> MaterialTheme.colorScheme.onSurfaceVariant
+                            ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GRADIENT_PILL ->
+                                MaterialTheme.colorScheme.onPrimary
+                            ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.NEON_RING ||
+                                ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GLOW_DOT ->
+                                primaryColor
+                            else -> MaterialTheme.colorScheme.onPrimaryContainer
                         },
                         animationSpec = effectColorSpring,
                         label = "capsuleContentColor_${tab.name}"
@@ -285,6 +311,21 @@ fun ExpressiveCapsuleDock(
                     )
 
                     val slotMinWidth = if (tabs.size >= 5) 42.dp else 48.dp
+                    val selectedGradientMod = if (isSelected && ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GRADIENT_PILL) {
+                        Modifier.background(
+                            brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                                colors = listOf(primaryColor, tertiaryColor),
+                            ),
+                            shape = CircleShape,
+                        )
+                    } else {
+                        Modifier
+                    }
+                    val itemBorder = if (isSelected && ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.NEON_RING) {
+                        BorderStroke(1.4.dp, primaryColor.copy(alpha = 0.85f))
+                    } else {
+                        null
+                    }
                     Surface(
                         modifier = Modifier
                             .defaultMinSize(minWidth = slotMinWidth, minHeight = 46.dp)
@@ -294,6 +335,7 @@ fun ExpressiveCapsuleDock(
                                 scaleY = activeScale
                             }
                             .clip(CircleShape)
+                            .then(selectedGradientMod)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
                                 indication = null
@@ -302,39 +344,52 @@ fun ExpressiveCapsuleDock(
                                 onTabSelected(tab)
                             },
                         shape = CircleShape,
-                        color = pillColor
+                        color = pillColor,
+                        border = itemBorder,
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = slotMinWidth, minHeight = 46.dp)
-                                .padding(horizontal = horizontalPadding.coerceAtLeast(0.dp)),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isSelected) activeIcon else inactiveIcon,
-                                contentDescription = label,
-                                tint = contentColor,
-                                modifier = Modifier.size(22.dp)
-                            )
-                            AnimatedVisibility(
-                                visible = isSelected,
-                                enter = fadeIn(animationSpec = effectFloatSpring) +
-                                    expandHorizontally(animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f)),
-                                exit = fadeOut(animationSpec = effectFloatSpring) +
-                                    shrinkHorizontally(animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f))
+                        Box(contentAlignment = Alignment.Center) {
+                            Row(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = slotMinWidth, minHeight = 46.dp)
+                                    .padding(horizontal = horizontalPadding.coerceAtLeast(0.dp)),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = label,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Bold,
-                                        color = contentColor,
-                                        maxLines = 1,
-                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
-                                    )
+                                Icon(
+                                    imageVector = if (isSelected) activeIcon else inactiveIcon,
+                                    contentDescription = label,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                AnimatedVisibility(
+                                    visible = isSelected,
+                                    enter = fadeIn(animationSpec = effectFloatSpring) +
+                                        expandHorizontally(animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f)),
+                                    exit = fadeOut(animationSpec = effectFloatSpring) +
+                                        shrinkHorizontally(animationSpec = spring(dampingRatio = 0.9f, stiffness = 700f))
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.Bold,
+                                            color = contentColor,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
                                 }
+                            }
+                            if (isSelected && ultra.dockIndicatorStyle == ru.mesh.expressive.ui.theme.UltraDockIndicatorStyle.GLOW_DOT) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(bottom = 4.dp)
+                                        .size(width = 18.dp, height = 3.dp)
+                                        .clip(CircleShape)
+                                        .background(primaryColor)
+                                )
                             }
                         }
                     }
