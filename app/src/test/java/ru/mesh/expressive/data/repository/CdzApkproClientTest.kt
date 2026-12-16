@@ -329,4 +329,123 @@ class CdzApkproClientTest {
         assertEquals(0, ru.mesh.expressive.feature.mo.MoRegionFeatures.calculateGradesNeeded(4.6, 10, 4.5, 5))
         assertEquals(5, ru.mesh.expressive.feature.mo.MoRegionFeatures.calculateGradesNeeded(4.2, 8, 4.5, 5))
     }
+
+    @Test
+    fun `CdzMultiPageCollector parses stepper and link plans, blocks dangerous buttons, and filters chrome noise`() {
+        // 1. Парсинг Stepper-плана (Учи.ру ЦОК 1..5 с фильтрацией опасной кнопки «Завершить»)
+        val rawPlan = JSONObject()
+            .put("mode", "stepper_click")
+            .put("currentUrl", "https://uchi.ru/tsok/api/v1/student/lessons/435/player?token=abc")
+            .put("pageTitle", "Алгебра: квадратные уравнения")
+            .put("activeIndex", 0)
+            .put("hasCrossOriginIframe", true)
+            .put(
+                "steps",
+                JSONArray()
+                    .put(JSONObject().put("index", 0).put("label", "1").put("isActive", true))
+                    .put(JSONObject().put("index", 1).put("label", "2").put("isActive", false))
+                    .put(JSONObject().put("index", 2).put("label", "3").put("isActive", false))
+                    .put(JSONObject().put("index", 3).put("label", "Завершить тест").put("isActive", false)),
+            )
+            .toString()
+
+        val plan = ru.mesh.expressive.feature.cdz.parseNavigationPlanJson(rawPlan)
+        assertEquals(ru.mesh.expressive.feature.cdz.CdzNavMode.STEPPER_CLICK, plan.mode)
+        assertEquals("Учи.ру", plan.provider)
+        assertEquals(3, plan.steps.size)
+        assertTrue(plan.hasCrossOriginIframe)
+
+        // 2. Чёрный список опасных кнопок
+        assertTrue(ru.mesh.expressive.feature.cdz.isDangerousActionLabel("Завершить и сдать"))
+        assertTrue(ru.mesh.expressive.feature.cdz.isDangerousActionLabel("Проверить ответ"))
+        assertTrue(ru.mesh.expressive.feature.cdz.isDangerousActionLabel("Submit test"))
+        assertFalse(ru.mesh.expressive.feature.cdz.isDangerousActionLabel("Следующее задание"))
+        assertFalse(ru.mesh.expressive.feature.cdz.isDangerousActionLabel("Далее"))
+
+        // 3. Классификатор сетевых медиа из shouldInterceptRequest (включая cross-origin iframe)
+        val mp3 = ru.mesh.expressive.feature.cdz.classifyObservedMediaUrl("https://cdn.uchi.ru/audio/task_2_en.mp3?v=1")
+        assertNotNull(mp3)
+        assertEquals("audio", mp3!!.first)
+        assertEquals("task_2_en.mp3", mp3.second)
+        val pdf = ru.mesh.expressive.feature.cdz.classifyObservedMediaUrl("https://mo.olymponline.ru/files/statement.pdf")
+        assertNotNull(pdf)
+        assertEquals("file", pdf!!.first)
+        assertNull(ru.mesh.expressive.feature.cdz.classifyObservedMediaUrl("https://mc.yandex.ru/watch/track.mp3"))
+
+        // 4. Фильтрация шума навигационной оболочки Учи.ру и дедупликация шапок сайта
+        assertTrue(
+            ru.mesh.expressive.feature.cdz.isChromeNoiseOnlyText(
+                "От учителя\n1\n2\n3\n4\n5\n</body> </html>",
+                setOf("1", "2", "3", "4", "5"),
+            ),
+        )
+        assertFalse(
+            ru.mesh.expressive.feature.cdz.isChromeNoiseOnlyText(
+                "Решите квадратное уравнение x^2 - 5x + 6 = 0 и найдите сумму его корней.",
+                setOf("1", "2", "3"),
+            ),
+        )
+
+        val cleanedSteps = ru.mesh.expressive.feature.cdz.deduplicateCommonLines(
+            listOf(
+                "Олимпиада Взлёт\nПрофиль ученика\nЗадача 1: Найдите площадь треугольника ABC.",
+                "Олимпиада Взлёт\nПрофиль ученика\nЗадача 2: Докажите неравенство Коши.",
+                "Олимпиада Взлёт\nПрофиль ученика\nЗадача 3: Решите систему уравнений.",
+            ),
+        )
+        assertEquals("Задача 1: Найдите площадь треугольника ABC.", cleanedSteps[0])
+        assertEquals("Задача 2: Докажите неравенство Коши.", cleanedSteps[1])
+        assertEquals("Задача 3: Решите систему уравнений.", cleanedSteps[2])
+
+        // 5. Сборка многостраничного результата из 3 шагов и 2 API-заданий
+        val multiSteps = listOf(
+            ru.mesh.expressive.feature.cdz.CdzCollectedStep(
+                stepNumber = 1,
+                label = "1",
+                pageUrl = "https://uchi.ru/tsok/1",
+                tasksJson = JSONArray(),
+                rawText = "",
+                images = emptyList(),
+                media = emptyList(),
+                hasCrossOriginIframe = true,
+                visualCaptureUsed = true,
+                contentSignature = "s1",
+            ),
+            ru.mesh.expressive.feature.cdz.CdzCollectedStep(
+                stepNumber = 2,
+                label = "2",
+                pageUrl = "https://uchi.ru/tsok/2",
+                tasksJson = JSONArray(),
+                rawText = "",
+                images = emptyList(),
+                media = listOf(ru.mesh.expressive.feature.cdz.CdzMediaAttachment("https://cdn.uchi.ru/a2.mp3", "audio", "Аудио 2")),
+                hasCrossOriginIframe = true,
+                visualCaptureUsed = true,
+                contentSignature = "s2",
+            ),
+        )
+        val combined = ru.mesh.expressive.feature.cdz.buildCombinedCdzResult(
+            title = "Английский язык",
+            provider = "Учи.ру",
+            pageUrl = "https://uchi.ru/tsok/1",
+            steps = multiSteps,
+        )
+        assertEquals(2, combined.sections.size)
+        assertEquals("Задание 1 из 2", combined.sections[0].title)
+        assertEquals("Задание 2 из 2", combined.sections[1].title)
+        assertEquals(1, combined.totalMediaCount)
+
+        // 6. Извлечение <object-audio> и <audio src> из HTML БЦОК
+        val audioBlocks = JSONArray()
+        CdzApkproClient.appendHtmlBlocks(
+            html = """<p>Прослушайте запись</p><object-audio guid="aud-1"/><audio src="https://cdn.apkpro.ru/track.mp3"></audio>""",
+            target = audioBlocks,
+            resolveImageUrl = { g -> if (g == "aud-1") "https://cdn.apkpro.ru/aud1.mp3" else null },
+        )
+        val audioUrls = (0 until audioBlocks.length())
+            .mapNotNull { audioBlocks.optJSONObject(it) }
+            .filter { it.optString("atomic_type") == "audio" }
+            .map { it.optString("url") }
+        assertEquals(listOf("https://cdn.apkpro.ru/aud1.mp3", "https://cdn.apkpro.ru/track.mp3"), audioUrls)
+    }
 }

@@ -31,8 +31,10 @@ import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.LightMode
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -49,10 +51,12 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
@@ -86,8 +90,128 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
         var loadErrorText by remember(targetUrl) { mutableStateOf<String?>(null) }
         val coroutineScope = rememberCoroutineScope()
         val pendingNonceRef = remember { java.util.concurrent.atomic.AtomicReference<String?>(null) }
+        val deferredExtractionMap = remember { java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<String?>>() }
+        val deferredPrefetchMap = remember { java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Int>>() }
+        val observedWebMedia = remember(targetUrl) {
+            java.util.concurrent.CopyOnWriteArrayList<ru.mesh.expressive.feature.cdz.ObservedWebMedia>()
+        }
+        val isPageLoadingRef = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
         var pendingCdzExport by remember { mutableStateOf<PendingCdzExportData?>(null) }
         var capturedStepPages by remember(targetUrl) { mutableStateOf<List<PreparedCdzImage>>(emptyList()) }
+        var autoCollectProgress by remember(targetUrl) {
+            mutableStateOf<ru.mesh.expressive.feature.cdz.CdzAutoCollectProgress?>(null)
+        }
+        val autoCollectCancelRef = remember(targetUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+        fun launchFullAutoPdfExport() {
+            val wv = webViewRef ?: return
+            if (autoCollectProgress != null) return
+            autoCollectCancelRef.set(false)
+            autoCollectProgress = ru.mesh.expressive.feature.cdz.CdzAutoCollectProgress(
+                currentStep = 0,
+                totalSteps = null,
+                statusText = "Ищем все страницы и задания ЦДЗ...",
+                capturedCount = 0,
+            )
+            val savedManualShots = capturedStepPages
+            coroutineScope.launch {
+                try {
+                    val result = ru.mesh.expressive.feature.cdz.runAutoMultiPageCdzCollection(
+                        context = context,
+                        webView = wv,
+                        fallbackTitle = activeTitle.orEmpty(),
+                        fallbackUrl = targetUrl,
+                        observedMediaProvider = { observedWebMedia.toList() },
+                        isPageLoadingProvider = { isPageLoadingRef.get() },
+                        manualCaptures = savedManualShots,
+                        isCancelled = { autoCollectCancelRef.get() },
+                        prefetchApkproTasks = {
+                            val pNonce = UUID.randomUUID().toString()
+                            val def = CompletableDeferred<Int>()
+                            deferredPrefetchMap[pNonce] = def
+                            withContext(Dispatchers.Main) {
+                                wv.evaluateJavascript(
+                                    ru.mesh.expressive.feature.cdz.buildApkproFetchAllTasksJs(pNonce),
+                                    null,
+                                )
+                            }
+                            val loaded = withTimeoutOrNull(8000L) { def.await() } ?: 0
+                            deferredPrefetchMap.remove(pNonce)
+                            loaded
+                        },
+                        extractCurrentStepPayload = {
+                            val eNonce = UUID.randomUUID().toString()
+                            val def = CompletableDeferred<String?>()
+                            deferredExtractionMap[eNonce] = def
+                            withContext(Dispatchers.Main) {
+                                wv.evaluateJavascript(
+                                    buildCdzExtractionJs(
+                                        eNonce,
+                                        maxImages = ru.mesh.expressive.feature.cdz.MAX_PDF_IMAGES_PER_EXPORT,
+                                    ),
+                                    null,
+                                )
+                            }
+                            val payload = withTimeoutOrNull(9500L) { def.await() }
+                            deferredExtractionMap.remove(eNonce)
+                            payload
+                        },
+                        onTemporarilySetLightForCapture = { forceLight ->
+                            wv.post {
+                                val effectiveDark = if (forceLight) false else isCdzDarkThemeState.value
+                                wv.setBackgroundColor(
+                                    if (effectiveDark) android.graphics.Color.parseColor("#121318")
+                                    else android.graphics.Color.WHITE,
+                                )
+                                wv.evaluateJavascript(buildCdzDarkThemeJs(effectiveDark), null)
+                            }
+                        },
+                        onProgress = { prog ->
+                            autoCollectProgress = prog
+                        },
+                    )
+                    autoCollectProgress = ru.mesh.expressive.feature.cdz.CdzAutoCollectProgress(
+                        currentStep = result.stepsCollected,
+                        totalSteps = result.stepsCollected.coerceAtLeast(1),
+                        statusText = "Формируем единый PDF (${result.sections.size} разд., ${result.totalImagesCount} фото)...",
+                        capturedCount = result.stepsCollected,
+                    )
+                    val resolvedTitle = result.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
+                    val pdfResult = ru.mesh.expressive.feature.cdz.exportStructuredCdzToPdfAndMedia(
+                        context = context,
+                        title = resolvedTitle,
+                        subtitleMeta = "${result.provider} • заданий/стр.: ${result.stepsCollected}",
+                        sections = result.sections,
+                        extraMediaAttachments = result.allMedia,
+                        refererUrl = result.pageUrl.ifBlank { targetUrl },
+                    )
+                    capturedStepPages = emptyList()
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("ЦДЗ задания", result.combinedText))
+                    val msg = buildString {
+                        append("PDF готов (${pdfResult.pagesCount} стр.): ${pdfResult.pdfFileName}")
+                        if (pdfResult.imagesEmbedded > 0) append(" • фото: ${pdfResult.imagesEmbedded}")
+                        if (pdfResult.audioTotal > 0) append(" • аудио: ${pdfResult.audioSaved}/${pdfResult.audioTotal}")
+                        if (result.stoppedEarly) append(" (остановлено вручную)")
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    ru.mesh.expressive.feature.cdz.shareOrOpenCdzPdf(
+                        context = context,
+                        shareUri = pdfResult.shareUri,
+                        title = resolvedTitle,
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(
+                        context,
+                        "Не удалось собрать PDF: ${e.message ?: "ошибка страницы"}",
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } finally {
+                    autoCollectProgress = null
+                    autoCollectCancelRef.set(false)
+                }
+            }
+        }
 
         DisposableEffect(targetUrl, webViewInstanceKey) {
             onDispose {
@@ -140,31 +264,17 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                             }
                             ExpressiveIconButton(
                                 tooltipText = if (capturedStepPages.isEmpty()) {
-                                    "Снять кадр шага в PDF"
+                                    "Скачать всё ЦДЗ в PDF (все страницы)"
                                 } else {
-                                    "Снять кадр шага в PDF (снято: ${capturedStepPages.size})"
+                                    "Скачать всё ЦДЗ в PDF (+${capturedStepPages.size} ручн.)"
                                 },
-                                onClick = {
-                                    val wv = webViewRef ?: return@ExpressiveIconButton
-                                    coroutineScope.launch {
-                                        val shot = captureWebViewToPreparedImage(context, wv, capturedStepPages.size + 1)
-                                        if (shot != null) {
-                                            capturedStepPages = capturedStepPages + shot
-                                            Toast.makeText(
-                                                context,
-                                                "Кадр шага ${capturedStepPages.size} добавлен в PDF (нажмите ИИ -> Скачать PDF)",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        } else {
-                                            Toast.makeText(context, "Не удалось снять кадр страницы", Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                },
+                                enabled = autoCollectProgress == null,
+                                onClick = { launchFullAutoPdfExport() },
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
-                                        imageVector = Icons.Rounded.PhotoLibrary,
-                                        contentDescription = "Снять кадр шага в PDF",
+                                        imageVector = Icons.Rounded.PictureAsPdf,
+                                        contentDescription = "Скачать всё ЦДЗ в PDF (все страницы)",
                                     )
                                     if (capturedStepPages.isNotEmpty()) {
                                         Surface(
@@ -185,13 +295,20 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                     }
                                 }
                             }
-                            ExpressiveIconButton(tooltipText = "Копировать задания для ИИ / PDF", onClick = {
-                                val wv = webViewRef ?: return@ExpressiveIconButton
-                                val nonce = UUID.randomUUID().toString()
-                                pendingNonceRef.set(nonce)
-                                val js = buildCdzExtractionJs(nonce)
-                                wv.evaluateJavascript(js) { _ -> }
-                            }) {
+                            ExpressiveIconButton(
+                                tooltipText = "Меню экспорта ИИ / PDF / кадр",
+                                enabled = autoCollectProgress == null,
+                                onClick = {
+                                    val wv = webViewRef ?: return@ExpressiveIconButton
+                                    val nonce = UUID.randomUUID().toString()
+                                    pendingNonceRef.set(nonce)
+                                    val js = buildCdzExtractionJs(
+                                        nonce,
+                                        maxImages = ru.mesh.expressive.feature.cdz.MAX_PDF_IMAGES_PER_EXPORT,
+                                    )
+                                    wv.evaluateJavascript(js) { _ -> }
+                                },
+                            ) {
                                 AiCopyTasksIcon()
                             }
                             ExpressiveIconButton(tooltipText = "Обновить", onClick = {
@@ -279,22 +396,49 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                     object {
                                         @JavascriptInterface
                                         fun onTasksExtracted(nonce: String?, payloadJson: String?) {
+                                            if (nonce.isNullOrBlank()) return
+                                            val pendingDeferred = deferredExtractionMap.remove(nonce)
+                                            if (pendingDeferred != null) {
+                                                pendingDeferred.complete(payloadJson)
+                                                return
+                                            }
                                             val expected = pendingNonceRef.get()
-                                            if (nonce.isNullOrBlank() || nonce != expected) return
+                                            if (nonce != expected) return
                                             pendingNonceRef.compareAndSet(expected, null)
                                             coroutineScope.launch {
+                                                val wv = webViewRef
+                                                val navPlan = if (wv != null) {
+                                                    val navRaw = ru.mesh.expressive.feature.cdz.evaluateJsString(
+                                                        wv,
+                                                        ru.mesh.expressive.feature.cdz.buildCdzNavigationDiscoveryJs(),
+                                                        timeoutMs = 2500L,
+                                                    )
+                                                    ru.mesh.expressive.feature.cdz.parseNavigationPlanJson(navRaw)
+                                                } else {
+                                                    null
+                                                }
                                                 handleCdzExtractedPayload(
                                                     context = ctx,
                                                     rawPayloadJson = payloadJson,
                                                     fallbackTitle = activeTitle.orEmpty(),
                                                     fallbackUrl = targetUrl,
-                                                    webViewRef = webViewRef,
+                                                    webViewRef = wv,
                                                     extraStepCaptures = capturedStepPages,
+                                                    observedWebMedia = observedWebMedia.toList(),
+                                                    detectedStepsCount = navPlan?.steps?.size ?: 0,
+                                                    detectedNavMode = navPlan?.mode ?: ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
+                                                    detectedProvider = navPlan?.provider.orEmpty(),
                                                     onShowDestinationSheet = { exportData ->
                                                         pendingCdzExport = exportData
                                                     }
                                                 )
                                             }
+                                        }
+
+                                        @JavascriptInterface
+                                        fun onPrefetchDone(nonce: String?, countStr: String?) {
+                                            if (nonce.isNullOrBlank()) return
+                                            deferredPrefetchMap.remove(nonce)?.complete(countStr?.toIntOrNull() ?: 0)
                                         }
                                     },
                                     "MeshCdzBridge"
@@ -352,6 +496,27 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                 }
 
                                 webViewClient = object : WebViewClient() {
+                                    override fun shouldInterceptRequest(
+                                        view: WebView?,
+                                        request: WebResourceRequest?,
+                                    ): WebResourceResponse? {
+                                        val reqUrl = request?.url?.toString()
+                                        if (!reqUrl.isNullOrBlank()) {
+                                            val classified = ru.mesh.expressive.feature.cdz.classifyObservedMediaUrl(reqUrl)
+                                            if (classified != null && observedWebMedia.none { it.url == reqUrl }) {
+                                                observedWebMedia.add(
+                                                    ru.mesh.expressive.feature.cdz.ObservedWebMedia(
+                                                        url = reqUrl,
+                                                        type = classified.first,
+                                                        label = classified.second,
+                                                        timestampMs = System.currentTimeMillis(),
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                        return null
+                                    }
+
                                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
                                         val reqUri = request?.url ?: return false
                                         val scheme = reqUri.scheme.orEmpty().lowercase()
@@ -385,6 +550,7 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
 
                                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                                         isPageLoading = true
+                                        isPageLoadingRef.set(true)
                                         loadErrorText = null
                                         if (!url.isNullOrBlank()) {
                                             val isMo = runCatching {
@@ -407,6 +573,7 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
 
                                     override fun onPageFinished(view: WebView?, url: String?) {
                                         isPageLoading = false
+                                        isPageLoadingRef.set(false)
                                         runCatching { CookieManager.getInstance().flush() }
                                         view?.evaluateJavascript(buildCdzNetworkHookJs(), null)
                                         view?.evaluateJavascript(buildCdzDarkThemeJs(isCdzDarkThemeState.value), null)
@@ -481,7 +648,10 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                                 webChromeClient = object : WebChromeClient() {
                                     override fun onProgressChanged(view: WebView?, newProgress: Int) {
                                         progress = newProgress
-                                        if (newProgress >= 100) isPageLoading = false
+                                        if (newProgress >= 100) {
+                                            isPageLoading = false
+                                            isPageLoadingRef.set(false)
+                                        }
                                     }
 
                                     override fun onCreateWindow(
@@ -620,6 +790,69 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                             color = MaterialTheme.colorScheme.primary
                         )
                     }
+
+                    autoCollectProgress?.let { prog ->
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            tonalElevation = 8.dp,
+                            shadowElevation = 6.dp,
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Автосбор всего ЦДЗ в PDF",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                        )
+                                        Text(
+                                            text = prog.statusText,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    FilledTonalButton(
+                                        onClick = { autoCollectCancelRef.set(true) },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.StopCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Стоп и PDF")
+                                    }
+                                }
+                                if (prog.totalSteps != null && prog.totalSteps > 0) {
+                                    LinearProgressIndicator(
+                                        progress = {
+                                            (prog.currentStep.toFloat() / prog.totalSteps.toFloat()).coerceIn(0f, 1f)
+                                        },
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                } else {
+                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -628,12 +861,37 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                     imagesCount = exportData.preparedImages.size,
                     mediaCount = exportData.mediaAttachments.size,
                     taskCount = exportData.taskCount,
+                    detectedStepsCount = exportData.detectedStepsCount,
+                    detectedNavMode = exportData.detectedNavMode,
+                    detectedProvider = exportData.detectedProvider,
+                    manualCapturesCount = capturedStepPages.size,
                     onDismiss = { pendingCdzExport = null },
+                    onAutoCollectAllPagesPdf = {
+                        pendingCdzExport = null
+                        launchFullAutoPdfExport()
+                    },
+                    onCaptureManualFrame = {
+                        pendingCdzExport = null
+                        val wv = webViewRef ?: return@CdzImageDestinationSheet
+                        coroutineScope.launch {
+                            val shot = captureWebViewToPreparedImage(context, wv, capturedStepPages.size + 1)
+                            if (shot != null) {
+                                capturedStepPages = capturedStepPages + shot
+                                Toast.makeText(
+                                    context,
+                                    "Кадр ${capturedStepPages.size} добавлен. Нажмите PDF в шапке для сборки",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                Toast.makeText(context, "Не удалось снять кадр страницы", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
                     onSavePdf = {
                         pendingCdzExport = null
                         capturedStepPages = emptyList()
                         coroutineScope.launch {
-                            Toast.makeText(context, "Собираем PDF...", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(context, "Собираем PDF текущей страницы...", Toast.LENGTH_SHORT).show()
                             val resolvedPdfTitle = exportData.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
                             val pdfResult = ru.mesh.expressive.feature.cdz.exportCdzToPdfAndMedia(
                                 context = context,
@@ -738,7 +996,9 @@ fun AiCopyTasksIconPreview() {
 
 internal data class PreparedCdzImage(
     val uri: Uri,
-    val fileName: String
+    val fileName: String,
+    val tag: String = "",
+    val sourceUrl: String = "",
 )
 
 internal data class PendingCdzExportData(
@@ -749,6 +1009,9 @@ internal data class PendingCdzExportData(
     val title: String = "",
     val pageUrl: String = "",
     val mediaAttachments: List<ru.mesh.expressive.feature.cdz.CdzMediaAttachment> = emptyList(),
+    val detectedStepsCount: Int = 0,
+    val detectedNavMode: ru.mesh.expressive.feature.cdz.CdzNavMode = ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
+    val detectedProvider: String = "",
 )
 
 private val cdzImageOkHttpClient: OkHttpClient by lazy {
@@ -795,6 +1058,10 @@ private suspend fun handleCdzExtractedPayload(
     fallbackUrl: String,
     webViewRef: WebView? = null,
     extraStepCaptures: List<PreparedCdzImage> = emptyList(),
+    observedWebMedia: List<ru.mesh.expressive.feature.cdz.ObservedWebMedia> = emptyList(),
+    detectedStepsCount: Int = 0,
+    detectedNavMode: ru.mesh.expressive.feature.cdz.CdzNavMode = ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
+    detectedProvider: String = "",
     onShowDestinationSheet: (PendingCdzExportData) -> Unit
 ) {
     if (rawPayloadJson.isNullOrBlank() || rawPayloadJson == "null") {
@@ -815,7 +1082,8 @@ private suspend fun handleCdzExtractedPayload(
 
     val tasksArr = root.optJSONArray("tasks")
     val rawText = root.optString("rawText", "")
-    if ((tasksArr == null || tasksArr.length() == 0) && rawText.isBlank()) {
+    val hasCrossOriginIframe = root.optBoolean("hasCrossOriginIframe", false)
+    if ((tasksArr == null || tasksArr.length() == 0) && rawText.isBlank() && !hasCrossOriginIframe && extraStepCaptures.isEmpty()) {
         withContext(Dispatchers.Main) {
             Toast.makeText(context, "На текущей странице задания не найдены", Toast.LENGTH_SHORT).show()
         }
@@ -825,9 +1093,13 @@ private suspend fun handleCdzExtractedPayload(
     val imageDescriptors = root.optJSONArray("images") ?: JSONArray()
     val pageUrl = root.optString("url").ifBlank { fallbackUrl }
     val imagePrepResult = withContext(Dispatchers.IO) {
-        prepareCdzImagesForClipboard(context, imageDescriptors, pageUrl)
+        prepareCdzImagesForClipboard(
+            context = context,
+            imagesArray = imageDescriptors,
+            refererUrl = pageUrl,
+            maxImages = ru.mesh.expressive.feature.cdz.MAX_PDF_IMAGES_PER_EXPORT,
+        )
     }
-    val hasCrossOriginIframe = root.optBoolean("hasCrossOriginIframe", false)
     val autoCapturedShot = if (
         extraStepCaptures.isEmpty() &&
         (hasCrossOriginIframe || (imagePrepResult.prepared.isEmpty() && (tasksArr == null || tasksArr.length() == 0) && rawText.length < 320))
@@ -856,23 +1128,34 @@ private suspend fun handleCdzExtractedPayload(
     val taskCount = tasksArr?.length() ?: 0
     val failedCount = imagePrepResult.failedLinks.size
     val mediaArr = root.optJSONArray("media")
-    val mediaAttachments = buildList {
-        if (mediaArr != null) {
-            for (i in 0 until mediaArr.length()) {
-                val m = mediaArr.optJSONObject(i) ?: continue
-                val mUrl = m.optString("url").trim()
-                if (mUrl.startsWith("http://") || mUrl.startsWith("https://")) {
-                    add(
-                        ru.mesh.expressive.feature.cdz.CdzMediaAttachment(
-                            url = mUrl,
-                            type = m.optString("type", "audio").ifBlank { "audio" },
-                            label = m.optString("label", "Медиа ${i + 1}").ifBlank { "Медиа ${i + 1}" },
-                        ),
-                    )
-                }
+    val mediaByUrl = LinkedHashMap<String, ru.mesh.expressive.feature.cdz.CdzMediaAttachment>()
+    if (mediaArr != null) {
+        for (i in 0 until mediaArr.length()) {
+            val m = mediaArr.optJSONObject(i) ?: continue
+            val mUrl = m.optString("url").trim()
+            if (mUrl.startsWith("http://") || mUrl.startsWith("https://")) {
+                mediaByUrl.putIfAbsent(
+                    mUrl,
+                    ru.mesh.expressive.feature.cdz.CdzMediaAttachment(
+                        url = mUrl,
+                        type = m.optString("type", "audio").ifBlank { "audio" },
+                        label = m.optString("label", "Медиа ${i + 1}").ifBlank { "Медиа ${i + 1}" },
+                    ),
+                )
             }
         }
     }
+    observedWebMedia.forEach { obs ->
+        mediaByUrl.putIfAbsent(
+            obs.url,
+            ru.mesh.expressive.feature.cdz.CdzMediaAttachment(
+                url = obs.url,
+                type = obs.type,
+                label = obs.label,
+            ),
+        )
+    }
+    val mediaAttachments = mediaByUrl.values.toList()
 
     withContext(Dispatchers.Main) {
         onShowDestinationSheet(
@@ -884,6 +1167,9 @@ private suspend fun handleCdzExtractedPayload(
                 title = title,
                 pageUrl = pageUrl,
                 mediaAttachments = mediaAttachments,
+                detectedStepsCount = detectedStepsCount,
+                detectedNavMode = detectedNavMode,
+                detectedProvider = detectedProvider,
             )
         )
     }
@@ -964,7 +1250,13 @@ internal fun CdzImageDestinationSheet(
     imagesCount: Int,
     mediaCount: Int = 0,
     taskCount: Int,
+    detectedStepsCount: Int = 0,
+    detectedNavMode: ru.mesh.expressive.feature.cdz.CdzNavMode = ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
+    detectedProvider: String = "",
+    manualCapturesCount: Int = 0,
     onDismiss: () -> Unit,
+    onAutoCollectAllPagesPdf: () -> Unit = {},
+    onCaptureManualFrame: () -> Unit = {},
     onSavePdf: () -> Unit,
     onSaveToGallery: () -> Unit,
     onCopyToClipboardHistory: () -> Unit,
@@ -1012,6 +1304,12 @@ internal fun CdzImageDestinationSheet(
                     imagesCount = imagesCount,
                     mediaCount = mediaCount,
                     taskCount = taskCount,
+                    detectedStepsCount = detectedStepsCount,
+                    detectedNavMode = detectedNavMode,
+                    detectedProvider = detectedProvider,
+                    manualCapturesCount = manualCapturesCount,
+                    onAutoCollectAllPagesPdf = onAutoCollectAllPagesPdf,
+                    onCaptureManualFrame = onCaptureManualFrame,
                     onSavePdf = onSavePdf,
                     onSaveToGallery = onSaveToGallery,
                     onCopyToClipboardHistory = onCopyToClipboardHistory,
@@ -1027,6 +1325,12 @@ private fun CdzImageDestinationSheetContent(
     imagesCount: Int,
     mediaCount: Int = 0,
     taskCount: Int,
+    detectedStepsCount: Int = 0,
+    detectedNavMode: ru.mesh.expressive.feature.cdz.CdzNavMode = ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
+    detectedProvider: String = "",
+    manualCapturesCount: Int = 0,
+    onAutoCollectAllPagesPdf: () -> Unit = {},
+    onCaptureManualFrame: () -> Unit = {},
     onSavePdf: () -> Unit = {},
     onSaveToGallery: () -> Unit,
     onCopyToClipboardHistory: () -> Unit,
@@ -1052,7 +1356,7 @@ private fun CdzImageDestinationSheetContent(
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.PhotoLibrary,
+                        imageVector = Icons.Rounded.PictureAsPdf,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onPrimaryContainer,
                         modifier = Modifier.size(22.dp)
@@ -1068,8 +1372,16 @@ private fun CdzImageDestinationSheetContent(
                 )
                 Text(
                     text = buildString {
-                        if (taskCount > 0) append("Заданий: $taskCount")
-                        else append("Текст страницы готов")
+                        if (detectedProvider.isNotBlank()) append("$detectedProvider • ")
+                        if (detectedStepsCount > 1) {
+                            append("Найдено страниц/заданий: $detectedStepsCount")
+                        } else if (detectedNavMode == ru.mesh.expressive.feature.cdz.CdzNavMode.NEXT_BUTTON) {
+                            append("Многостраничное ЦДЗ (кнопка «Далее»)")
+                        } else if (taskCount > 0) {
+                            append("Заданий: $taskCount")
+                        } else {
+                            append("Страница готова к экспорту")
+                        }
                         if (imagesCount > 0) append(" • фото: $imagesCount")
                         if (mediaCount > 0) append(" • аудио/медиа: $mediaCount")
                     },
@@ -1082,29 +1394,66 @@ private fun CdzImageDestinationSheetContent(
         Spacer(modifier = Modifier.height(18.dp))
 
         val hasImgs = imagesCount > 0
-        val segCount = if (hasImgs) 4 else 2
+        val segCount = if (hasImgs) 6 else 4
+        val autoTitle = when {
+            detectedStepsCount > 1 -> "Скачать ВСЁ ЦДЗ в PDF (автосбор $detectedStepsCount стр.)"
+            detectedNavMode == ru.mesh.expressive.feature.cdz.CdzNavMode.NEXT_BUTTON -> "Скачать ВСЁ ЦДЗ в PDF (автопроход страниц)"
+            else -> "Скачать ВСЁ ЦДЗ в PDF (полный захват + скролл)"
+        }
+        val autoSubtitle = when {
+            detectedStepsCount > 1 -> "Автоматически пройдёт все $detectedStepsCount заданий/страниц, соберёт фото и аудио в 1 PDF"
+            detectedNavMode == ru.mesh.expressive.feature.cdz.CdzNavMode.NEXT_BUTTON -> "Пройдёт все следующие страницы по кнопке «Далее» и склеит в единый PDF"
+            else -> "Соберёт все задания из API/страницы с прокруткой, фото и аудио в Downloads/MeshExpressive"
+        }
+        var curIdx = 0
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             CdzDestinationSegmentItem(
-                index = 0,
+                index = curIdx++,
+                count = segCount,
+                icon = Icons.Rounded.PictureAsPdf,
+                title = autoTitle,
+                subtitle = autoSubtitle,
+                highlighted = true,
+                onClick = onAutoCollectAllPagesPdf
+            )
+            CdzDestinationSegmentItem(
+                index = curIdx++,
                 count = segCount,
                 icon = Icons.Rounded.Description,
-                title = "Скачать PDF (всё ЦДЗ: фото + аудио)",
-                subtitle = "Единый PDF со всеми заданиями и фото в Downloads/MeshExpressive (+ аудиофайлы)",
-                highlighted = true,
+                title = if (manualCapturesCount > 0) {
+                    "Скачать PDF текущей стр. (+$manualCapturesCount ручн. кадр.)"
+                } else {
+                    "Скачать PDF только текущей страницы"
+                },
+                subtitle = "Быстро сохранить только открытый экран без перехода по другим страницам",
+                highlighted = false,
                 onClick = onSavePdf
+            )
+            CdzDestinationSegmentItem(
+                index = curIdx++,
+                count = segCount,
+                icon = Icons.Rounded.PhotoLibrary,
+                title = if (manualCapturesCount > 0) {
+                    "Добавить кадр вручную (+1, сейчас: $manualCapturesCount)"
+                } else {
+                    "Добавить кадр вручную в PDF (+1)"
+                },
+                subtitle = "Если нужно вручную дощёлкать нестандартную вкладку или всплывающее окно",
+                highlighted = false,
+                onClick = onCaptureManualFrame
             )
             if (hasImgs) {
                 CdzDestinationSegmentItem(
-                    index = 1,
+                    index = curIdx++,
                     count = segCount,
                     icon = Icons.Rounded.PhotoLibrary,
-                    title = "Сохранить в галерею + текст в буфер",
+                    title = "Сохранить фото в галерею + текст в буфер",
                     subtitle = "Фото в Pictures/MeshExpressive, удобно для любых нейросетей",
                     highlighted = false,
                     onClick = onSaveToGallery
                 )
                 CdzDestinationSegmentItem(
-                    index = 2,
+                    index = curIdx++,
                     count = segCount,
                     icon = Icons.Rounded.ContentCopy,
                     title = "В историю буфера обмена (Gboard)",
@@ -1114,7 +1463,7 @@ private fun CdzImageDestinationSheetContent(
                 )
             }
             CdzDestinationSegmentItem(
-                index = segCount - 1,
+                index = curIdx,
                 count = segCount,
                 icon = Icons.Rounded.ContentCopy,
                 title = "Скопировать только текст",
@@ -1241,7 +1590,8 @@ internal data class PreparedCdzImagesResult(
 internal fun prepareCdzImagesForClipboard(
     context: Context,
     imagesArray: JSONArray,
-    refererUrl: String
+    refererUrl: String,
+    maxImages: Int = 48,
 ): PreparedCdzImagesResult {
     if (imagesArray.length() == 0) return PreparedCdzImagesResult(emptyList(), emptyList())
     val dir = File(context.cacheDir, "cdz_clipboard").apply {
@@ -1254,7 +1604,7 @@ internal fun prepareCdzImagesForClipboard(
     val result = mutableListOf<PreparedCdzImage>()
     val failedLinks = mutableListOf<Pair<String, String>>()
     val cookieManager = runCatching { CookieManager.getInstance() }.getOrNull()
-    val limit = minOf(imagesArray.length(), 8)
+    val limit = minOf(imagesArray.length(), maxImages.coerceAtLeast(1))
     val stamp = System.currentTimeMillis()
     val browserUa = "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
 
@@ -1308,7 +1658,7 @@ internal fun prepareCdzImagesForClipboard(
             try {
                 file.writeBytes(finalBytes)
                 val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-                result.add(PreparedCdzImage(uri = uri, fileName = file.name))
+                result.add(PreparedCdzImage(uri = uri, fileName = file.name, tag = tag, sourceUrl = url))
                 saved = true
             } catch (_: Exception) {
             }
@@ -1390,15 +1740,16 @@ internal fun formatStructuredCdzText(
     tasks: com.google.gson.JsonArray?,
     rawText: String,
     copiedImagesCount: Int,
-    failedImageLinks: List<Pair<String, String>> = emptyList()
+    failedImageLinks: List<Pair<String, String>> = emptyList(),
+    includeAiPromptFooter: Boolean = true,
 ): String {
     val sb = StringBuilder()
     if (title.isNotBlank()) {
         sb.appendLine("Задания ЦДЗ: $title")
-    } else {
+    } else if (includeAiPromptFooter) {
         sb.appendLine("Задания ЦДЗ")
     }
-    if (copiedImagesCount > 0) {
+    if (copiedImagesCount > 0 && includeAiPromptFooter) {
         sb.appendLine("Изображения в буфере обмена: $copiedImagesCount шт.")
     }
 
@@ -1587,11 +1938,13 @@ internal fun formatStructuredCdzText(
         }
     }
 
-    sb.appendLine()
-    sb.appendLine("Реши все задания выше${if (copiedImagesCount > 0) " (прикреплённое изображение есть в буфере обмена — обязательно учитывай его; вставь фото из истории буфера клавиатуры)" else ""}.")
-    sb.appendLine("Укажи номер каждого задания и только готовый ответ (без букв вариантов и без пояснений):")
-    sb.appendLine("- для выбора одного/нескольких вариантов: 1) точный текст правильного ответа (не букву)")
-    sb.appendLine("- для сопоставления/пропусков/таблицы/порядка/ввода: 2) точный готовый ответ по номерам.")
+    if (includeAiPromptFooter) {
+        sb.appendLine()
+        sb.appendLine("Реши все задания выше${if (copiedImagesCount > 0) " (прикреплённое изображение есть в буфере обмена — обязательно учитывай его; вставь фото из истории буфера клавиатуры)" else ""}.")
+        sb.appendLine("Укажи номер каждого задания и только готовый ответ (без букв вариантов и без пояснений):")
+        sb.appendLine("- для выбора одного/нескольких вариантов: 1) точный текст правильного ответа (не букву)")
+        sb.appendLine("- для сопоставления/пропусков/таблицы/порядка/ввода: 2) точный готовый ответ по номерам.")
+    }
     return sb.toString().trim()
 }
 
@@ -1669,37 +2022,79 @@ private fun buildCdzNetworkHookJs(): String {
                 return false;
             }
 
+            function captureAuthFromHeaders(headers) {
+                try {
+                    if (!headers) return;
+                    if (typeof headers.get === 'function') {
+                        var v = headers.get('Authorization') || headers.get('authorization');
+                        if (v) window.__meshCapturedAuthToken = String(v);
+                    } else if (Array.isArray(headers)) {
+                        for (var hi = 0; hi < headers.length; hi++) {
+                            if (headers[hi] && String(headers[hi][0] || '').toLowerCase() === 'authorization' && headers[hi][1]) {
+                                window.__meshCapturedAuthToken = String(headers[hi][1]);
+                            }
+                        }
+                    } else if (typeof headers === 'object') {
+                        var hKeys = Object.keys(headers);
+                        for (var hk = 0; hk < hKeys.length; hk++) {
+                            if (hKeys[hk].toLowerCase() === 'authorization' && headers[hKeys[hk]]) {
+                                window.__meshCapturedAuthToken = String(headers[hKeys[hk]]);
+                            }
+                        }
+                    }
+                } catch (e) {}
+            }
+
             function tryCaptureChallengePayload(url, rawText) {
                 try {
                     if (!rawText || typeof rawText !== 'string') return;
                     var trimmed = rawText.trim();
                     if (trimmed.charAt(0) !== '{' && trimmed.charAt(0) !== '[') return;
                     var u = String(url || '');
-                    var isChallengeApi = u.indexOf('/webtests/exam/rest/secure/challenge/') !== -1 ||
-                        u.indexOf('/exam/rest/secure/challenge/') !== -1 ||
-                        u.indexOf('/challenge/') !== -1;
-                    if (!isChallengeApi && trimmed.indexOf('challenge_test_groups') === -1) return;
+                    var lowU = u.toLowerCase();
                     var parsed = JSON.parse(trimmed);
-                    var candidate = (parsed && parsed.data && hasChallengeTasks(parsed.data))
-                        ? parsed.data
-                        : ((parsed && parsed.payload && hasChallengeTasks(parsed.payload))
-                            ? parsed.payload
-                            : parsed);
-                    if (hasChallengeTasks(candidate)) {
-                        window.__meshCapturedChallengeJson = candidate;
-                        window.__meshCapturedChallengeUrl = u;
+
+                    // 1. МЭШ challenge JSON
+                    var isChallengeApi = lowU.indexOf('/webtests/exam/rest/secure/challenge/') !== -1 ||
+                        lowU.indexOf('/exam/rest/secure/challenge/') !== -1 ||
+                        lowU.indexOf('/challenge/') !== -1 ||
+                        trimmed.indexOf('challenge_test_groups') !== -1;
+                    if (isChallengeApi) {
+                        var candidate = (parsed && parsed.data && hasChallengeTasks(parsed.data))
+                            ? parsed.data
+                            : ((parsed && parsed.payload && hasChallengeTasks(parsed.payload))
+                                ? parsed.payload
+                                : parsed);
+                        if (hasChallengeTasks(candidate)) {
+                            window.__meshCapturedChallengeJson = candidate;
+                            window.__meshCapturedChallengeUrl = u;
+                        }
                     }
+
+                    // 2. БЦОК TestingPlayer: Work/Get (список всех заданий теста) и TaskContent/Get
                     var tpRes = parsed && parsed.result ? parsed.result : parsed;
-                    if (tpRes && typeof tpRes === 'object' && (tpRes.question || (Array.isArray(tpRes.elements) && tpRes.elements.length > 0))) {
-                        window.__meshCapturedTestingTasks = window.__meshCapturedTestingTasks || {};
-                        var tpKey = String(tpRes.id || tpRes.contentId || Object.keys(window.__meshCapturedTestingTasks).length + 1);
-                        window.__meshCapturedTestingTasks[tpKey] = tpRes;
+                    if (lowU.indexOf('work/get') !== -1 && tpRes && typeof tpRes === 'object' && Array.isArray(tpRes.tasks) && tpRes.tasks.length > 0) {
+                        window.__meshCapturedWorkGet = tpRes;
+                        var baseIdx = lowU.indexOf('/work/get');
+                        if (baseIdx > 0) {
+                            window.__meshCapturedWorkApiBase = u.substring(0, baseIdx);
+                        }
                     }
-                    if (u && String(u).toLowerCase().indexOf('olymponline.ru') !== -1 && parsed && typeof parsed === 'object') {
+                    if (lowU.indexOf('taskcontent/get') !== -1 || (tpRes && typeof tpRes === 'object' && (tpRes.question || (Array.isArray(tpRes.elements) && tpRes.elements.length > 0)))) {
+                        if (tpRes && typeof tpRes === 'object' && (tpRes.question || (Array.isArray(tpRes.elements) && tpRes.elements.length > 0))) {
+                            window.__meshCapturedTestingTasks = window.__meshCapturedTestingTasks || {};
+                            var idMatch = u.match(/[?&]id=([^&]+)/i);
+                            var tpKey = String((idMatch && idMatch[1]) || tpRes.id || tpRes.contentId || (Object.keys(window.__meshCapturedTestingTasks).length + 1));
+                            window.__meshCapturedTestingTasks[tpKey] = tpRes;
+                        }
+                    }
+
+                    // 3. Олимпиады Взлёт (mo.olymponline.ru / olympmo.ru)
+                    if ((lowU.indexOf('olymponline.ru') !== -1 || lowU.indexOf('olympmo.ru') !== -1) && parsed && typeof parsed === 'object') {
                         var olyTask = parsed.task || parsed;
                         if (olyTask && (olyTask.statement || olyTask.description || Array.isArray(olyTask.questions) || Array.isArray(olyTask.tasks))) {
                             window.__meshCapturedOlympTasks = window.__meshCapturedOlympTasks || {};
-                            var ok = String(olyTask.id || olyTask.number || Object.keys(window.__meshCapturedOlympTasks).length + 1);
+                            var ok = String(olyTask.id || olyTask.number || (Object.keys(window.__meshCapturedOlympTasks).length + 1));
                             window.__meshCapturedOlympTasks[ok] = olyTask;
                         }
                     }
@@ -1712,17 +2107,28 @@ private fun buildCdzNetworkHookJs(): String {
                 return low.indexOf('/challenge/') !== -1
                     || low.indexOf('taskcontent/get') !== -1
                     || low.indexOf('work/get') !== -1
-                    || low.indexOf('uchi.ru/tsok') !== -1
+                    || low.indexOf('uchi.ru') !== -1
                     || low.indexOf('olymponline.ru') !== -1
                     || low.indexOf('olympmo.ru') !== -1
                     || low.indexOf('physicon') !== -1
-                    || low.indexOf('fizikon') !== -1;
+                    || low.indexOf('fizikon') !== -1
+                    || low.indexOf('oblakoz.ru') !== -1
+                    || low.indexOf('yaklass.ru') !== -1
+                    || low.indexOf('foxford.ru') !== -1
+                    || low.indexOf('skysmart.ru') !== -1
+                    || low.indexOf('resh.edu.ru') !== -1
+                    || low.indexOf('mob-edu.ru') !== -1
+                    || low.indexOf('education.yandex.ru') !== -1;
             }
 
             if (typeof window.fetch === 'function') {
                 var origFetch = window.fetch;
                 window.fetch = function(input, init) {
                     var reqUrl = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+                    try {
+                        if (init && init.headers) captureAuthFromHeaders(init.headers);
+                        if (input && input.headers) captureAuthFromHeaders(input.headers);
+                    } catch (e) {}
                     return origFetch.apply(this, arguments).then(function(response) {
                         try {
                             var respUrl = (response && response.url) ? response.url : reqUrl;
@@ -1740,10 +2146,21 @@ private fun buildCdzNetworkHookJs(): String {
             if (window.XMLHttpRequest && XMLHttpRequest.prototype) {
                 var origOpen = XMLHttpRequest.prototype.open;
                 var origSend = XMLHttpRequest.prototype.send;
+                var origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
                 XMLHttpRequest.prototype.open = function(method, url) {
                     this.__meshReqUrl = url ? String(url) : '';
                     return origOpen.apply(this, arguments);
                 };
+                if (typeof origSetHeader === 'function') {
+                    XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+                        try {
+                            if (String(name || '').toLowerCase() === 'authorization' && value) {
+                                window.__meshCapturedAuthToken = String(value);
+                            }
+                        } catch (e) {}
+                        return origSetHeader.apply(this, arguments);
+                    };
+                }
                 XMLHttpRequest.prototype.send = function() {
                     var xhr = this;
                     if (!xhr.__meshLoadHooked) {
@@ -1768,11 +2185,13 @@ private fun buildCdzNetworkHookJs(): String {
     """.trimIndent()
 }
 
-private fun buildCdzExtractionJs(nonce: String): String {
+private fun buildCdzExtractionJs(nonce: String, maxImages: Int = 48): String {
     val safeNonce = JSONObject.quote(nonce)
+    val safeMaxImages = maxImages.coerceIn(8, 60)
     return """
         (function() {
             var NONCE = $safeNonce;
+            var MAX_IMAGES = $safeMaxImages;
             var DOLLAR = String.fromCharCode(36);
             var ORIGIN = window.location.origin || 'https://uchebnik.mos.ru';
 
@@ -2375,11 +2794,22 @@ private fun buildCdzExtractionJs(nonce: String): String {
                         var tpMap = candidateWindows[twi].__meshCapturedTestingTasks;
                         if (tpMap && typeof tpMap === 'object') {
                             var tpKeys = Object.keys(tpMap);
+                            tpKeys.sort(function(a, b) {
+                                var na = Number((tpMap[a] && tpMap[a].__meshOrderNum) || 9999);
+                                var nb = Number((tpMap[b] && tpMap[b].__meshOrderNum) || 9999);
+                                return na - nb;
+                            });
                             for (var tk = 0; tk < tpKeys.length; tk++) {
                                 var tp = tpMap[tpKeys[tk]];
                                 if (!tp) continue;
-                                var qText = stripHtml((tp.question && tp.question.html) || '');
-                                var bodyText = stripHtml((tp.html && tp.html.html) || '');
+                                var tpNum = String(tp.__meshOrderNum || (tasks.length + 1));
+                                var tpImgTags = [];
+                                var qRawHtml = (tp.question && tp.question.html) || '';
+                                var bodyRawHtml = (tp.html && tp.html.html) || '';
+                                collectHtmlImages(qRawHtml, tpNum, tpImgTags);
+                                collectHtmlImages(bodyRawHtml, tpNum, tpImgTags);
+                                var qText = stripHtml(qRawHtml);
+                                var bodyText = stripHtml(bodyRawHtml);
                                 var combined = [qText, bodyText].filter(function(x) { return x && x.length > 0; }).join('\n');
                                 var opts = [];
                                 if (Array.isArray(tp.elements)) {
@@ -2388,15 +2818,18 @@ private fun buildCdzExtractionJs(nonce: String): String {
                                         if (Array.isArray(items)) {
                                             for (var ii = 0; ii < items.length; ii++) {
                                                 var it = items[ii];
-                                                var ot = (it && it.text ? String(it.text).trim() : '') || stripHtml((it && it.html && it.html.html) || '');
+                                                var itHtml = (it && it.html && it.html.html) || '';
+                                                collectHtmlImages(itHtml, tpNum, tpImgTags);
+                                                var ot = (it && it.text ? String(it.text).trim() : '') || stripHtml(itHtml);
                                                 if (ot) opts.push(ot);
                                             }
                                         }
                                     }
                                 }
-                                if (combined || opts.length > 0) {
-                                    var tpTask = { number: String(tasks.length + 1), text: combined || ('Задание ' + (tasks.length + 1)) };
+                                if (combined || opts.length > 0 || tpImgTags.length > 0) {
+                                    var tpTask = { number: tpNum, text: combined || ('Задание ' + tpNum) };
                                     if (opts.length > 0) tpTask.options = opts;
+                                    if (tpImgTags.length > 0) tpTask.imageTags = tpImgTags;
                                     tasks.push(tpTask);
                                 }
                             }
@@ -2702,7 +3135,7 @@ private fun buildCdzExtractionJs(nonce: String): String {
                 });
             }
 
-            var limitedImages = imageRegistry.slice(0, 8);
+            var limitedImages = imageRegistry.slice(0, MAX_IMAGES);
             Promise.all(limitedImages.map(function(entry) {
                 if (entry.url.indexOf('data:') === 0) {
                     return Promise.resolve({ url: entry.url, dataUrl: entry.url, tag: entry.tag, tasks: entry.tasks });

@@ -40,6 +40,14 @@ internal data class CdzMediaAttachment(
     val label: String,
 )
 
+internal data class CdzPdfSection(
+    val title: String,
+    val bodyText: String = "",
+    val images: List<PreparedCdzImage> = emptyList(),
+    val media: List<CdzMediaAttachment> = emptyList(),
+    val preferNewPage: Boolean = false,
+)
+
 internal data class CdzPdfExportResult(
     val pdfFileName: String,
     val shareUri: Uri,
@@ -47,6 +55,8 @@ internal data class CdzPdfExportResult(
     val imagesEmbedded: Int,
     val audioSaved: Int,
     val audioTotal: Int,
+    val sectionsCount: Int = 1,
+    val pagesCount: Int = 1,
 )
 
 private val mediaHttpClient: OkHttpClient by lazy {
@@ -134,19 +144,55 @@ internal suspend fun exportCdzToPdfAndMedia(
     preparedImages: List<PreparedCdzImage>,
     mediaAttachments: List<CdzMediaAttachment>,
     refererUrl: String,
+): CdzPdfExportResult {
+    val singleSection = CdzPdfSection(
+        title = "",
+        bodyText = formattedText,
+        images = preparedImages,
+        media = mediaAttachments,
+        preferNewPage = false,
+    )
+    return exportStructuredCdzToPdfAndMedia(
+        context = context,
+        title = title,
+        subtitleMeta = null,
+        sections = listOf(singleSection),
+        extraMediaAttachments = emptyList(),
+        refererUrl = refererUrl,
+    )
+}
+
+/**
+ * Генерирует структурированный многостраничный A4 PDF, где текст, встроенные фото/скриншоты
+ * и аудио/медиафайлы идут рядом внутри каждого задания/страницы ЦДЗ.
+ */
+internal suspend fun exportStructuredCdzToPdfAndMedia(
+    context: Context,
+    title: String,
+    subtitleMeta: String? = null,
+    sections: List<CdzPdfSection>,
+    extraMediaAttachments: List<CdzMediaAttachment> = emptyList(),
+    refererUrl: String,
 ): CdzPdfExportResult = withContext(Dispatchers.IO) {
     val safeBase = sanitizePdfFileName(title)
     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val pdfFileName = "${safeBase}_$stamp.pdf"
 
-    // 1. Скачиваем аудио и медиафайлы в Downloads/MeshExpressive/CDZ/<safeBase>/
+    // 1. Собираем и дедуплицируем все аудио и медиафайлы по всем секциям
+    val allMedia = LinkedHashMap<String, CdzMediaAttachment>()
+    sections.forEach { sec ->
+        sec.media.forEach { m -> allMedia.putIfAbsent(m.url, m) }
+    }
+    extraMediaAttachments.forEach { m -> allMedia.putIfAbsent(m.url, m) }
+    val uniqueMedia = allMedia.values.toList()
+
     val downloadedMediaNames = LinkedHashMap<String, String>()
     var audioSavedCount = 0
-    if (mediaAttachments.isNotEmpty()) {
+    if (uniqueMedia.isNotEmpty()) {
         val cookieHeader = runCatching {
             CookieManager.getInstance().getCookie(refererUrl).orEmpty()
         }.getOrDefault("")
-        mediaAttachments.forEachIndexed { idx, media ->
+        uniqueMedia.forEachIndexed { idx, media ->
             val savedName = downloadMediaToDownloads(
                 context = context,
                 media = media,
@@ -162,34 +208,55 @@ internal suspend fun exportCdzToPdfAndMedia(
         }
     }
 
-    // 2. Генерируем многостраничный A4 PDF со всем текстом, встроенными картинками и списком аудио
+    val totalImagesPlanned = sections.sumOf { it.images.size }
+
+    // 2. Генерируем многостраничный A4 PDF
     val pdfDoc = PdfDocument()
     val pageWidth = 595
     val pageHeight = 842
-    val margin = 36f
+    val margin = 32f
+    val footerReserve = 24f
+    val usableBottom = pageHeight - margin - footerReserve
     val contentWidth = (pageWidth - margin * 2).toInt()
 
     val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
+        color = Color.rgb(18, 22, 32)
         textSize = 15.5f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     val metaPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.DKGRAY
-        textSize = 9.5f
+        color = Color.rgb(92, 99, 112)
+        textSize = 9.2f
     }
-    val sectionPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.rgb(18, 70, 160)
-        textSize = 12.5f
+    val sectionTitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(16, 66, 158)
+        textSize = 12.2f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
+    val sectionBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(236, 242, 253)
+        style = Paint.Style.FILL
+    }
+    val sectionAccentPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(26, 94, 212)
+        style = Paint.Style.FILL
+    }
     val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.BLACK
-        textSize = 10.5f
+        color = Color.rgb(24, 28, 36)
+        textSize = 10.2f
     }
     val dividerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.LTGRAY
+        color = Color.rgb(212, 218, 228)
         strokeWidth = 0.8f
+    }
+    val imageBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(206, 212, 222)
+        style = Paint.Style.STROKE
+        strokeWidth = 0.9f
+    }
+    val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(120, 126, 138)
+        textSize = 8.5f
     }
 
     var pageNumber = 1
@@ -197,7 +264,19 @@ internal suspend fun exportCdzToPdfAndMedia(
     var canvas = page.canvas
     var cursorY = margin
 
+    fun drawPageFooter() {
+        val footerY = pageHeight - 18f
+        canvas.drawLine(margin, footerY - 11f, pageWidth - margin, footerY - 11f, dividerPaint)
+        canvas.drawText(
+            "Mesh Expressive V2 • Стр. $pageNumber",
+            margin,
+            footerY,
+            footerPaint,
+        )
+    }
+
     fun startNewPage() {
+        drawPageFooter()
         pdfDoc.finishPage(page)
         pageNumber++
         page = pdfDoc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
@@ -206,27 +285,27 @@ internal suspend fun exportCdzToPdfAndMedia(
     }
 
     fun ensureSpace(neededHeight: Float) {
-        if (cursorY + neededHeight > pageHeight - margin && cursorY > margin + 4f) {
+        if (cursorY + neededHeight > usableBottom && cursorY > margin + 6f) {
             startNewPage()
         }
     }
 
-    fun drawTextBlock(text: String, paint: TextPaint, spacingAfter: Float = 6f) {
+    fun drawTextBlock(text: String, paint: TextPaint, spacingAfter: Float = 5f) {
         if (text.isBlank()) return
         val paragraphs = text.split('\n')
         for (paragraph in paragraphs) {
             if (paragraph.isBlank()) {
-                cursorY += 5f
-                if (cursorY > pageHeight - margin) startNewPage()
+                cursorY += 4.5f
+                if (cursorY > usableBottom) startNewPage()
                 continue
             }
             val layout = StaticLayout.Builder
                 .obtain(paragraph, 0, paragraph.length, paint, contentWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(2f, 1.05f)
+                .setLineSpacing(1.8f, 1.05f)
                 .build()
 
-            if (layout.height <= (pageHeight - margin * 2)) {
+            if (layout.height <= (usableBottom - margin)) {
                 ensureSpace(layout.height.toFloat())
                 canvas.save()
                 canvas.translate(margin, cursorY)
@@ -234,7 +313,6 @@ internal suspend fun exportCdzToPdfAndMedia(
                 canvas.restore()
                 cursorY += layout.height + 2f
             } else {
-                // Очень длинный абзац — рисуем построчно с переносом страниц
                 for (line in 0 until layout.lineCount) {
                     val lineStart = layout.getLineStart(line)
                     val lineEnd = layout.getLineEnd(line)
@@ -255,54 +333,115 @@ internal suspend fun exportCdzToPdfAndMedia(
         cursorY += spacingAfter
     }
 
+    fun drawSectionBanner(headerText: String) {
+        if (headerText.isBlank()) return
+        val bannerHeight = 26f
+        ensureSpace(bannerHeight + 36f)
+        val rect = RectF(margin, cursorY, pageWidth - margin, cursorY + bannerHeight)
+        canvas.drawRoundRect(rect, 6f, 6f, sectionBgPaint)
+        canvas.drawRoundRect(
+            RectF(margin, cursorY, margin + 4f, cursorY + bannerHeight),
+            2f,
+            2f,
+            sectionAccentPaint,
+        )
+        canvas.drawText(
+            headerText.take(78),
+            margin + 11f,
+            cursorY + 17.5f,
+            sectionTitlePaint,
+        )
+        cursorY += bannerHeight + 8f
+    }
+
     // Шапка документа
-    drawTextBlock(title.ifBlank { "ЦДЗ" }, titlePaint, spacingAfter = 4f)
+    drawTextBlock(title.ifBlank { "ЦДЗ" }, titlePaint, spacingAfter = 3f)
     val dateLabel = SimpleDateFormat("dd.MM.yyyy HH:mm", Locale.getDefault()).format(Date())
-    drawTextBlock(
-        "Mesh Expressive V2 • $dateLabel • Изображений: ${preparedImages.size} • Аудио/медиа: ${mediaAttachments.size}",
-        metaPaint,
-        spacingAfter = 8f,
-    )
+    val metaLine = buildString {
+        append("Mesh Expressive V2 • $dateLabel")
+        if (!subtitleMeta.isNullOrBlank()) append(" • $subtitleMeta")
+        if (sections.size > 1) append(" • Разделов: ${sections.size}")
+        append(" • Изображений: $totalImagesPlanned")
+        append(" • Аудио/медиа: ${uniqueMedia.size}")
+    }
+    drawTextBlock(metaLine, metaPaint, spacingAfter = 7f)
     canvas.drawLine(margin, cursorY, pageWidth - margin, cursorY, dividerPaint)
     cursorY += 10f
 
-    // Полный текст заданий
-    drawTextBlock(formattedText, bodyPaint, spacingAfter = 12f)
-
-    // Встраиваем все изображения
     var embeddedImages = 0
-    if (preparedImages.isNotEmpty()) {
-        ensureSpace(32f)
-        drawTextBlock("Изображения и схемы (${preparedImages.size} шт.)", sectionPaint, spacingAfter = 6f)
-        preparedImages.forEachIndexed { idx, img ->
-            val bitmap = decodeScaledBitmap(context, img.uri, maxDim = 1024)
-            if (bitmap != null) {
-                try {
-                    val caption = "Изображение ${idx + 1} (${img.fileName})"
-                    val maxImgW = contentWidth.toFloat()
-                    val maxImgH = (pageHeight - margin * 2) * 0.65f
-                    val scale = minOf(maxImgW / bitmap.width.toFloat(), maxImgH / bitmap.height.toFloat(), 1f)
-                    val drawW = bitmap.width * scale
-                    val drawH = bitmap.height * scale
+    val usableHeight = usableBottom - margin
 
-                    ensureSpace(drawH + 26f)
-                    drawTextBlock(caption, metaPaint, spacingAfter = 4f)
-                    val dest = RectF(margin, cursorY, margin + drawW, cursorY + drawH)
-                    canvas.drawBitmap(bitmap, null, dest, null)
-                    cursorY += drawH + 12f
-                    embeddedImages++
-                } finally {
-                    bitmap.recycle()
+    sections.forEachIndexed { secIdx, section ->
+        if (section.preferNewPage && secIdx > 0 && cursorY > margin + 20f) {
+            startNewPage()
+        }
+        if (section.title.isNotBlank()) {
+            drawSectionBanner(section.title)
+        }
+        if (section.bodyText.isNotBlank()) {
+            drawTextBlock(section.bodyText, bodyPaint, spacingAfter = 8f)
+        }
+
+        if (section.images.isNotEmpty()) {
+            if (section.title.isBlank()) {
+                ensureSpace(30f)
+                drawTextBlock("Изображения и схемы (${section.images.size} шт.)", sectionTitlePaint, spacingAfter = 5f)
+            }
+            section.images.forEachIndexed { imgIdx, img ->
+                val isStepCapture = img.fileName.startsWith("cdz_step_", ignoreCase = true) ||
+                    img.fileName.startsWith("cdz_scroll_", ignoreCase = true)
+                val decodeLimit = if (isStepCapture) 1600 else 1200
+                val bitmap = decodeScaledBitmap(context, img.uri, maxDim = decodeLimit)
+                if (bitmap != null) {
+                    try {
+                        val maxImgW = contentWidth.toFloat()
+                        val maxImgH = if (isStepCapture) usableHeight * 0.86f else usableHeight * 0.65f
+                        val scale = minOf(maxImgW / bitmap.width.toFloat(), maxImgH / bitmap.height.toFloat(), 1f)
+                        val drawW = bitmap.width * scale
+                        val drawH = bitmap.height * scale
+
+                        val caption = if (isStepCapture) {
+                            if (section.images.size > 1) "Экран ${imgIdx + 1} из ${section.images.size}" else ""
+                        } else {
+                            "Изображение ${imgIdx + 1} (${img.fileName})"
+                        }
+                        val captionHeight = if (caption.isNotBlank()) 16f else 0f
+                        ensureSpace(drawH + captionHeight + 10f)
+                        if (caption.isNotBlank()) {
+                            drawTextBlock(caption, metaPaint, spacingAfter = 3f)
+                        }
+                        val left = margin + (maxImgW - drawW) / 2f
+                        val dest = RectF(left, cursorY, left + drawW, cursorY + drawH)
+                        canvas.drawBitmap(bitmap, null, dest, null)
+                        canvas.drawRect(dest, imageBorderPaint)
+                        cursorY += drawH + 10f
+                        embeddedImages++
+                    } finally {
+                        bitmap.recycle()
+                    }
                 }
+            }
+        }
+
+        if (section.media.isNotEmpty() && sections.size > 1) {
+            ensureSpace(26f)
+            section.media.forEachIndexed { mIdx, media ->
+                val savedFile = downloadedMediaNames[media.url]
+                val line = buildString {
+                    append("[${media.type.uppercase(Locale.ROOT)} ${mIdx + 1}] ${media.label}")
+                    if (savedFile != null) append(" -> Downloads/MeshExpressive/CDZ/$safeBase/$savedFile")
+                    append("\n${media.url}")
+                }
+                drawTextBlock(line, metaPaint, spacingAfter = 4f)
             }
         }
     }
 
-    // Блок аудио и медиафайлов
-    if (mediaAttachments.isNotEmpty()) {
-        ensureSpace(36f)
-        drawTextBlock("Аудио и медиафайлы (${mediaAttachments.size} шт.)", sectionPaint, spacingAfter = 6f)
-        mediaAttachments.forEachIndexed { idx, media ->
+    // Итоговый блок аудио и медиафайлов в конце документа
+    if (uniqueMedia.isNotEmpty()) {
+        ensureSpace(40f)
+        drawSectionBanner("Аудио и медиафайлы (${uniqueMedia.size} шт.)")
+        uniqueMedia.forEachIndexed { idx, media ->
             val savedFile = downloadedMediaNames[media.url]
             val line = buildString {
                 append("${idx + 1}. [${media.type.uppercase(Locale.ROOT)}] ${media.label}\n")
@@ -311,10 +450,11 @@ internal suspend fun exportCdzToPdfAndMedia(
                 }
                 append("   URL: ${media.url}")
             }
-            drawTextBlock(line, bodyPaint, spacingAfter = 6f)
+            drawTextBlock(line, bodyPaint, spacingAfter = 5f)
         }
     }
 
+    drawPageFooter()
     pdfDoc.finishPage(page)
 
     // 3. Сохраняем PDF во внутренний кэш (для FileProvider) + в Downloads/MeshExpressive/
@@ -348,7 +488,9 @@ internal suspend fun exportCdzToPdfAndMedia(
         savedToDownloads = savedToDownloads,
         imagesEmbedded = embeddedImages,
         audioSaved = audioSavedCount,
-        audioTotal = mediaAttachments.size,
+        audioTotal = uniqueMedia.size,
+        sectionsCount = sections.size,
+        pagesCount = pageNumber,
     )
 }
 

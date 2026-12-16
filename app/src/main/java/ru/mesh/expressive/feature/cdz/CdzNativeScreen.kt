@@ -44,6 +44,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DoneAll
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.OpenInBrowser
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Refresh
@@ -128,6 +129,7 @@ fun CdzNativeScreen(
     var aiSheetVisible by remember { mutableStateOf(false) }
     var aiPreparedAssets by remember(viewModel.attemptId) { mutableStateOf<CdzAiPreparedState?>(null) }
     var aiPreparingImages by remember { mutableStateOf(false) }
+    var quickPdfExporting by remember { mutableStateOf(false) }
     var aiImageCount by remember(viewModel.attemptId, viewModel.tasks) { mutableIntStateOf(0) }
     var aiPromptMode by remember { mutableStateOf(CdzPromptMode.SCRIPT) }
     var aiScriptText by remember(viewModel.attemptId) { mutableStateOf("") }
@@ -168,8 +170,39 @@ fun CdzNativeScreen(
                     showHistory = viewModel.phase != CdzPhase.Loading,
                     showCopyAi = viewModel.phase == CdzPhase.Game && viewModel.tasks.isNotEmpty(),
                     exportingAi = aiPreparingImages && !aiSheetVisible,
+                    exportingPdf = quickPdfExporting,
                     hasWallpaper = hasWallpaper,
                     onClose = ::requestClose,
+                    onQuickDownloadPdf = {
+                        if (quickPdfExporting || viewModel.tasks.isEmpty()) return@CdzHeader
+                        quickPdfExporting = true
+                        coroutineScope.launch {
+                            try {
+                                Toast.makeText(
+                                    context,
+                                    "Собираем PDF всех ${viewModel.tasks.size} заданий...",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                                val assets = aiPreparedAssets ?: prepareNativeCdzAiAssets(
+                                    context = context,
+                                    pageUrl = pageUrl,
+                                    tasks = viewModel.tasks,
+                                ).also { aiPreparedAssets = it }
+                                val status = performCdzAiExport(
+                                    context = context,
+                                    title = title,
+                                    tasks = viewModel.tasks,
+                                    mode = aiPromptMode,
+                                    assets = assets,
+                                    destination = CdzImageDestination.PDF_FULL,
+                                    pageUrl = pageUrl,
+                                )
+                                Toast.makeText(context, status, Toast.LENGTH_LONG).show()
+                            } finally {
+                                quickPdfExporting = false
+                            }
+                        }
+                    },
                     onCopyForAi = {
                         aiExportFeedback = null
                         val extracted = collectCdzImages(viewModel.tasks)
@@ -487,9 +520,11 @@ internal fun CdzHeader(
     showHistory: Boolean,
     showCopyAi: Boolean,
     exportingAi: Boolean = false,
+    exportingPdf: Boolean = false,
     applyStatusBarPadding: Boolean = true,
     hasWallpaper: Boolean = false,
     onClose: () -> Unit,
+    onQuickDownloadPdf: (() -> Unit)? = null,
     onCopyForAi: () -> Unit,
     onHistory: () -> Unit,
     onRefresh: () -> Unit,
@@ -549,6 +584,22 @@ internal fun CdzHeader(
                     }
                 },
                 actions = {
+                    if (showCopyAi && onQuickDownloadPdf != null) {
+                        ExpressiveIconButton(
+                            tooltipText = "Скачать всё ЦДЗ в PDF",
+                            enabled = !exportingPdf,
+                            onClick = onQuickDownloadPdf,
+                        ) {
+                            if (exportingPdf) {
+                                M3CircularWavyLoader(size = 20.dp)
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = "Скачать всё ЦДЗ в PDF",
+                                )
+                            }
+                        }
+                    }
                     if (showCopyAi) {
                         ExpressiveIconButton(
                             tooltipText = "Копировать задания для ИИ",

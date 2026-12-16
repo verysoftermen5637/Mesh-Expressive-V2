@@ -45,7 +45,12 @@ internal suspend fun prepareNativeCdzAiAssets(
     }
     val referer = pageUrl.ifBlank { CdzSolveClient.BASE }
     val result = withContext(Dispatchers.IO) {
-        prepareCdzImagesForClipboard(context, extracted.imagesArray, referer)
+        prepareCdzImagesForClipboard(
+            context = context,
+            imagesArray = extracted.imagesArray,
+            refererUrl = referer,
+            maxImages = MAX_PDF_IMAGES_PER_EXPORT,
+        )
     }
     return CdzAiPreparedState(
         extracted = extracted,
@@ -96,13 +101,18 @@ internal suspend fun performCdzAiExport(
 
     return when {
         destination == CdzImageDestination.PDF_FULL -> {
-            val mediaAttachments = collectCdzAudioAndMedia(tasks)
-            val pdfResult = exportCdzToPdfAndMedia(
+            val sections = buildNativeCdzPdfSections(
+                tasks = tasks,
+                preparedImages = prepared,
+                imageTagsByTask = extracted.imageTagsByTask,
+            )
+            val allMedia = collectCdzAudioAndMedia(tasks)
+            val pdfResult = exportStructuredCdzToPdfAndMedia(
                 context = context,
                 title = title,
-                formattedText = promptText,
-                preparedImages = prepared,
-                mediaAttachments = mediaAttachments,
+                subtitleMeta = "Нативное ЦДЗ • заданий: ${tasks.size}",
+                sections = sections,
+                extraMediaAttachments = allMedia,
                 refererUrl = pageUrl,
             )
             withContext(Dispatchers.Main) {
@@ -110,7 +120,7 @@ internal suspend fun performCdzAiExport(
                 shareOrOpenCdzPdf(context, pdfResult.shareUri, title)
             }
             buildString {
-                append("PDF готов: ${pdfResult.pdfFileName}")
+                append("PDF готов (${pdfResult.pagesCount} стр.): ${pdfResult.pdfFileName}")
                 if (pdfResult.imagesEmbedded > 0) append(" • фото: ${pdfResult.imagesEmbedded}")
                 if (pdfResult.audioTotal > 0) append(" • аудио: ${pdfResult.audioSaved}/${pdfResult.audioTotal}")
                 if (pdfResult.savedToDownloads) append(" (Загрузки/MeshExpressive)")
@@ -165,4 +175,64 @@ internal suspend fun performCdzAiExport(
 private fun copyPlainText(context: Context, text: String) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     clipboard.setPrimaryClip(ClipData.newPlainText("ЦДЗ промпт", text))
+}
+
+/**
+ * Раскладывает нативное ЦДЗ по секциям: для каждого задания его формулировка,
+ * варианты, привязанные изображения и аудиофайлы идут рядом.
+ */
+internal fun buildNativeCdzPdfSections(
+    tasks: List<CdzTask>,
+    preparedImages: List<PreparedCdzImage>,
+    imageTagsByTask: Map<Int, List<String>>,
+): List<CdzPdfSection> {
+    if (tasks.isEmpty()) return emptyList()
+    val bySourceUrl = preparedImages
+        .filter { it.sourceUrl.isNotBlank() }
+        .associateBy { it.sourceUrl }
+    val assignedUrls = LinkedHashSet<String>()
+
+    val sections = mutableListOf<CdzPdfSection>()
+    tasks.forEachIndexed { idx, task ->
+        val taskNumber = idx + 1
+        val taskTags = imageTagsByTask[taskNumber].orEmpty()
+        val taskImages = mutableListOf<PreparedCdzImage>()
+        taskTags.forEach { tagEntry ->
+            val url = tagEntry.substringAfterLast("(", "").substringBeforeLast(")", "").trim()
+            val img = bySourceUrl[url]
+            if (img != null && assignedUrls.add(url)) {
+                taskImages += img
+            }
+        }
+        val singleTaskPrompt = buildCdzPromptText(
+            title = "",
+            tasks = listOf(task),
+            mode = CdzPromptMode.NORMAL,
+            copiedImagesCount = 0,
+            failedImageLinks = emptyList(),
+            imageTagsByTask = emptyMap(),
+        ).substringAfter("=== ЗАДАНИЯ ===").trim()
+
+        val taskMedia = collectCdzAudioAndMedia(listOf(task))
+        sections += CdzPdfSection(
+            title = "Задание $taskNumber из ${tasks.size}",
+            bodyText = singleTaskPrompt,
+            images = taskImages,
+            media = taskMedia,
+            preferNewPage = false,
+        )
+    }
+
+    val unassigned = preparedImages.filter { img ->
+        img.sourceUrl.isBlank() || img.sourceUrl !in assignedUrls
+    }
+    if (unassigned.isNotEmpty()) {
+        sections += CdzPdfSection(
+            title = "Дополнительные изображения (${unassigned.size})",
+            bodyText = "",
+            images = unassigned,
+            preferNewPage = false,
+        )
+    }
+    return sections
 }

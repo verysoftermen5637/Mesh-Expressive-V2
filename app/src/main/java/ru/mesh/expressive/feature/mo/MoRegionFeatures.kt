@@ -61,7 +61,14 @@ object MoRegionFeatures {
             low.contains("olymponline.ru") -> "Олимпиады Взлёт"
             low.contains("courses.olympmo.ru") || low.contains("olympmo.ru") -> "Курсы Взлёт"
             low.contains("gosuslugi.ru/edu-content") || low.contains("gosuslugi.ru/myschool") -> "Госуслуги ЦОК"
-            low.contains("physicon") || low.contains("fizikon") -> "Облако знаний"
+            low.contains("physicon") || low.contains("fizikon") || low.contains("oblakoz.ru") -> "Облако знаний"
+            low.contains("yaklass.ru") -> "ЯКласс"
+            low.contains("foxford.ru") -> "Фоксфорд"
+            low.contains("skysmart.ru") -> "Skysmart"
+            low.contains("resh.edu.ru") -> "РЭШ"
+            low.contains("education.yandex.ru") -> "Яндекс Учебник"
+            low.contains("mob-edu.ru") -> "МЭО"
+            low.contains("prosv.ru") || low.contains("lecta.ru") -> "Просвещение"
             low.contains("uchebnik.mos.ru") -> "МЭШ ЦДЗ"
             low.contains("authedu.mosreg.ru") -> "Моя школа МО"
             else -> "Внешний ЦОК"
@@ -193,7 +200,7 @@ object MoHubDataProvider {
         ),
         MoPortalLink(
             title = "Учи.ру (ЦОК)",
-            subtitle = "Карточки и задания Учи.ру с мультишаговым захватом в PDF",
+            subtitle = "Карточки и задания Учи.ру с автосбором всех страниц в 1 PDF",
             url = "https://uchi.ru/",
             badge = "ЦОК",
         ),

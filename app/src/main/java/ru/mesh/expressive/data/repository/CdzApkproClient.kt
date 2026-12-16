@@ -338,8 +338,10 @@ class CdzApkproClient private constructor(
         private val JSON_MEDIA = "application/json; charset=utf-8".toMediaType()
         private val GUID_REGEX = Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")
         private val OBJECT_IMG_REGEX = Regex("<object-img\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
+        private val OBJECT_AUDIO_REGEX = Regex("<object-(?:audio|media|video)\\b([^>]*)/?>", RegexOption.IGNORE_CASE)
         private val ATTR_GUID_REGEX = Regex("""guid\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
         private val IMG_SRC_REGEX = Regex("""<img\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
+        private val AUDIO_SRC_REGEX = Regex("""<(?:audio|source)\b[^>]*\bsrc\s*=\s*["']([^"']+)["'][^>]*>""", RegexOption.IGNORE_CASE)
         private val INPUT_TYPES = setOf("OneInput", "MultiInput", "RichText", "MultiRichText")
         private val SINGLE_SELECT_TYPES = setOf("Radio", "Dropdown", "SameDropDown")
         private val MULTI_SELECT_TYPES = setOf("Checkbox", "MultiSelect", "MultiSelectTable")
@@ -1563,6 +1565,33 @@ class CdzApkproClient private constructor(
             resolveImageUrl: (String) -> String?,
         ) {
             if (html.isBlank()) return
+            // Извлекаем аудио/медиа-объекты БЦОК (<object-audio guid="..."/> и <audio/source src="..."/>)
+            val seenAudioUrls = LinkedHashSet<String>()
+            OBJECT_AUDIO_REGEX.findAll(html).forEach { m ->
+                val guid = ATTR_GUID_REGEX.find(m.groupValues[1])?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                val resolved = if (guid.isNotBlank()) resolveImageUrl(guid) else null
+                if (!resolved.isNullOrBlank() && seenAudioUrls.add(resolved)) {
+                    target.put(
+                        JSONObject()
+                            .put("type", "content/atomic")
+                            .put("atomic_type", "audio")
+                            .put("url", resolved)
+                            .put("description", "Аудио БЦОК"),
+                    )
+                }
+            }
+            AUDIO_SRC_REGEX.findAll(html).forEach { m ->
+                val mediaUrl = m.groupValues[1].trim()
+                if ((mediaUrl.startsWith("http://") || mediaUrl.startsWith("https://")) && seenAudioUrls.add(mediaUrl)) {
+                    target.put(
+                        JSONObject()
+                            .put("type", "content/atomic")
+                            .put("atomic_type", "audio")
+                            .put("url", mediaUrl)
+                            .put("description", "Аудиозапись задания"),
+                    )
+                }
+            }
             val expanded = resolveImagesInText(html, resolveImageUrl)
             var cursor = 0
             IMG_SRC_REGEX.findAll(expanded).forEach { m ->

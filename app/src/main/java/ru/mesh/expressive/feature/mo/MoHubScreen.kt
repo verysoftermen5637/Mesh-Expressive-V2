@@ -231,7 +231,7 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
             MoHubCard(title = "Архив PDF ЦДЗ (${savedPdfs.size})") {
                 if (savedPdfs.isEmpty()) {
                     Text(
-                        text = "Пока нет сохранённых PDF. Откройте любое ЦДЗ или Учи.ру и нажмите «Скачать PDF».",
+                        text = "Пока нет сохранённых PDF. Откройте любое ЦДЗ (Учи.ру, БЦОК, Взлёт, МЭШ, ЯКласс и др.) и нажмите иконку PDF — система сама пройдёт все страницы и соберёт задания целиком.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
