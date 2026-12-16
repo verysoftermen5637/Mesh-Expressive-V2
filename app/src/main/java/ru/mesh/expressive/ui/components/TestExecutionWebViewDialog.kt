@@ -177,10 +177,18 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                         capturedCount = result.stepsCollected,
                     )
                     val resolvedTitle = result.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
+                    val subtitleMeta = buildString {
+                        append(result.provider)
+                        if (result.sequentialTotalHint > result.stepsCollected) {
+                            append(" • задание ${result.stepsCollected} из ${result.sequentialTotalHint} (последовательная выдача)")
+                        } else {
+                            append(" • заданий/стр.: ${result.stepsCollected}")
+                        }
+                    }
                     val pdfResult = ru.mesh.expressive.feature.cdz.exportStructuredCdzToPdfAndMedia(
                         context = context,
                         title = resolvedTitle,
-                        subtitleMeta = "${result.provider} • заданий/стр.: ${result.stepsCollected}",
+                        subtitleMeta = subtitleMeta,
                         sections = result.sections,
                         extraMediaAttachments = result.allMedia,
                         refererUrl = result.pageUrl.ifBlank { targetUrl },
@@ -192,7 +200,11 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                         append("PDF готов (${pdfResult.pagesCount} стр.): ${pdfResult.pdfFileName}")
                         if (pdfResult.imagesEmbedded > 0) append(" • фото: ${pdfResult.imagesEmbedded}")
                         if (pdfResult.audioTotal > 0) append(" • аудио: ${pdfResult.audioSaved}/${pdfResult.audioTotal}")
-                        if (result.stoppedEarly) append(" (остановлено вручную)")
+                        if (!result.sequentialLockedReason.isNullOrBlank()) {
+                            append(" • ${result.sequentialLockedReason}")
+                        } else if (result.stoppedEarly) {
+                            append(" (остановлено вручную)")
+                        }
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                     ru.mesh.expressive.feature.cdz.shareOrOpenCdzPdf(
@@ -2880,6 +2892,14 @@ private fun buildCdzExtractionJs(nonce: String, maxImages: Int = 48): String {
                 }
             }
 
+            function cleanKatexTex(rawTex) {
+                return String(rawTex || '')
+                    .replace(/\\displaystyle\s*/g, '')
+                    .replace(/\{\s*\\small\s*([.,;:!?])\s*\}/g, '$1')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            }
+
             function collectDeepText(root) {
                 if (!root) return '';
                 var chunks = [];
@@ -2892,20 +2912,52 @@ private fun buildCdzExtractionJs(nonce: String, maxImages: Int = 48): String {
                     }
                     if (node.nodeType !== 1 && node.nodeType !== 11) return;
                     var tag = (node.tagName || '').toLowerCase();
-                    if (tag === 'script' || tag === 'style' || tag === 'noscript' || tag === 'svg' || tag === 'template') return;
+                    if (tag === 'script') {
+                        var sType = (node.getAttribute('type') || '').toLowerCase();
+                        if (sType.indexOf('math/tex') !== -1) {
+                            var mTex = cleanKatexTex(node.textContent || '');
+                            if (mTex) chunks.push(DOLLAR + mTex + DOLLAR);
+                        }
+                        return;
+                    }
+                    if (tag === 'style' || tag === 'noscript' || tag === 'svg' || tag === 'template') return;
                     if (node.nodeType === 1) {
+                        var cls = (typeof node.className === 'string') ? node.className : '';
+                        // KaTeX: забираем чистый LaTeX из .katex-mathml annotation до проверки CSS и не дублируем .katex-html
+                        if (/(?:^|\s)katex(?:-display)?(?:\s|$)/.test(cls)) {
+                            var ann = node.querySelector('.katex-mathml annotation, annotation[encoding="application/x-tex"], annotation');
+                            if (ann) {
+                                var kTex = cleanKatexTex(ann.textContent || '');
+                                if (kTex) {
+                                    chunks.push(DOLLAR + kTex + DOLLAR);
+                                    return;
+                                }
+                            }
+                        }
+                        if (tag === 'mjx-container') {
+                            var mjxLabel = (node.getAttribute('aria-label') || '').trim();
+                            if (mjxLabel) {
+                                chunks.push(mjxLabel);
+                                return;
+                            }
+                        }
+                        if (/(?:^|\s)katex-html(?:\s|$)/.test(cls)) {
+                            return;
+                        }
                         try {
                             var st = window.getComputedStyle(node);
                             if (st && (st.display === 'none' || st.visibility === 'hidden')) return;
                         } catch (e) {}
-                        if (tag === 'annotation' && node.getAttribute('encoding') === 'application/x-tex') {
-                            var tex = (node.textContent || '').trim();
-                            if (tex) chunks.push(DOLLAR + tex + DOLLAR);
+                        if (tag === 'annotation') {
+                            var aTex = cleanKatexTex(node.textContent || '');
+                            if (aTex) chunks.push(DOLLAR + aTex + DOLLAR);
                             return;
                         }
                         if (tag === 'input' || tag === 'textarea') {
+                            var inType = (node.getAttribute('type') || 'text').toLowerCase();
+                            if (inType === 'hidden' || inType === 'submit' || inType === 'button' || inType === 'checkbox' || inType === 'radio') return;
                             var val = (node.value || '').trim();
-                            if (val) chunks.push('[' + val + ']');
+                            chunks.push(val ? ('[' + val + ']') : '[___]');
                             return;
                         }
                     }
@@ -2978,6 +3030,8 @@ private fun buildCdzExtractionJs(nonce: String, maxImages: Int = 48): String {
                     return false;
                 }
                 var selectors = [
+                    '.task.task-text',
+                    '.task-text',
                     'msh-player-app-task',
                     '[class*="Msh_player_content"]',
                     '[class*="Statement"]',

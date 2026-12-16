@@ -447,5 +447,26 @@ class CdzApkproClientTest {
             .filter { it.optString("atomic_type") == "audio" }
             .map { it.optString("url") }
         assertEquals(listOf("https://cdn.apkpro.ru/aud1.mp3", "https://cdn.apkpro.ru/track.mp3"), audioUrls)
+
+        // 7. Распознавание последовательного серверного тренажёра «Цифровой учитель (01math)» без дублей
+        assertEquals(
+            "Цифровой учитель (01math)",
+            ru.mesh.expressive.feature.mo.MoRegionFeatures.classifyMoCdzProvider(
+                "https://school.mos.ru/01math/maths/lesson?lesson_key=card-123",
+            ),
+        )
+        val lockedPlan = ru.mesh.expressive.feature.cdz.parseNavigationPlanJson(
+            JSONObject()
+                .put("mode", "single_page")
+                .put("currentUrl", "https://school.mos.ru/01math/maths/lesson?lesson_key=card-123")
+                .put("pageTitle", "Цифровой учитель. Математика - Урок")
+                .put("sequentialLocked", true)
+                .put("sequentialTotalHint", 4)
+                .toString(),
+        )
+        assertEquals(ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE, lockedPlan.mode)
+        assertEquals("Цифровой учитель (01math)", lockedPlan.provider)
+        assertTrue(lockedPlan.sequentialLocked)
+        assertEquals(4, lockedPlan.sequentialTotalHint)
     }
 }

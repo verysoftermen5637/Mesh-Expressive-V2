@@ -45,6 +45,8 @@ internal data class CdzNavigationPlan(
     val hasCrossOriginIframe: Boolean,
     val currentUrl: String,
     val pageTitle: String,
+    val sequentialLocked: Boolean = false,
+    val sequentialTotalHint: Int = 0,
 )
 
 internal data class CdzAutoCollectProgress(
@@ -87,6 +89,8 @@ internal data class CdzAutoCollectResult(
     val allMedia: List<CdzMediaAttachment>,
     val stepsCollected: Int,
     val stoppedEarly: Boolean,
+    val sequentialLockedReason: String? = null,
+    val sequentialTotalHint: Int = 0,
 )
 
 private const val MAX_AUTO_STEPS = 30
@@ -239,19 +243,23 @@ internal fun parseNavigationPlanJson(rawJson: String?): CdzNavigationPlan {
     }
     val url = obj.optString("currentUrl").trim()
     val provider = obj.optString("provider").trim().ifBlank { MoRegionFeatures.classifyMoCdzProvider(url) }
+    val sequentialLocked = obj.optBoolean("sequentialLocked", false)
+    val sequentialTotalHint = obj.optInt("sequentialTotalHint", 0).coerceAtLeast(0)
     return CdzNavigationPlan(
-        mode = if ((mode == CdzNavMode.STEPPER_CLICK || mode == CdzNavMode.LINK_URLS) && steps.size < 2) {
+        mode = if (sequentialLocked || ((mode == CdzNavMode.STEPPER_CLICK || mode == CdzNavMode.LINK_URLS) && steps.size < 2)) {
             CdzNavMode.SINGLE_PAGE
         } else {
             mode
         },
         provider = provider,
-        steps = steps,
+        steps = if (sequentialLocked) emptyList() else steps,
         activeIndex = obj.optInt("activeIndex", 0).coerceAtLeast(0),
         apiTaskCount = obj.optInt("apiTaskCount", 0).coerceAtLeast(0),
         hasCrossOriginIframe = obj.optBoolean("hasCrossOriginIframe", false),
         currentUrl = url,
         pageTitle = obj.optString("pageTitle").trim(),
+        sequentialLocked = sequentialLocked,
+        sequentialTotalHint = sequentialTotalHint,
     )
 }
 
@@ -728,6 +736,57 @@ internal fun buildCdzNavigationDiscoveryJs(): String {
             }
 
             if (bestGroup && bestScore >= 25) {
+                // Проверяем, не является ли stepper чисто декоративным серверным индикатором прогресса
+                // (например, «Цифровой учитель» 01math: <form method="post"> + input[name="current_task_id"]
+                // и ссылки <a href="javascript:void(0)"> без JS-обработчиков клика).
+                function hasFrameworkOrJsClick(el) {
+                    var cur = el;
+                    for (var depth = 0; depth < 3 && cur; depth++) {
+                        if (cur.onclick || cur.getAttribute('onclick') || cur.getAttribute('ng-click')) return true;
+                        var keys = Object.keys(cur);
+                        for (var ki = 0; ki < keys.length; ki++) {
+                            var k = keys[ki];
+                            if (k.indexOf('__reactProps') === 0 || k.indexOf('__reactEventHandlers') === 0 || k.indexOf('__vue') === 0) {
+                                return true;
+                            }
+                        }
+                        cur = cur.parentElement;
+                    }
+                    return false;
+                }
+                var is01MathServerForm = (window.location.href || '').toLowerCase().indexOf('/01math/') !== -1 ||
+                    !!document.querySelector('form[method="post"] input[name="current_task_id"], input[name="force_finish_task"]');
+                var voidLinkCount = 0;
+                var jsHandlerCount = 0;
+                for (var chk = 0; chk < bestGroup.items.length; chk++) {
+                    var cEl = bestGroup.items[chk].el;
+                    var aNode = ((cEl.tagName || '').toLowerCase() === 'a') ? cEl : (cEl.querySelector ? cEl.querySelector('a') : null);
+                    var rawHref = aNode ? (aNode.getAttribute('href') || '').trim().toLowerCase() : '';
+                    if (rawHref === 'javascript:void(0)' || rawHref === 'javascript:;' || rawHref === '#') {
+                        voidLinkCount++;
+                    }
+                    if (hasFrameworkOrJsClick(cEl) || (aNode && hasFrameworkOrJsClick(aNode))) {
+                        jsHandlerCount++;
+                    }
+                }
+                var isReadOnlyProgressIndicator = is01MathServerForm ||
+                    (voidLinkCount >= bestGroup.items.length && jsHandlerCount === 0 && bestGroup.hrefCount === 0);
+
+                if (isReadOnlyProgressIndicator) {
+                    return JSON.stringify({
+                        mode: 'single_page',
+                        provider: '',
+                        steps: [],
+                        activeIndex: 0,
+                        apiTaskCount: apiTaskCount,
+                        hasCrossOriginIframe: crossOriginIframes > 0,
+                        currentUrl: window.location.href || '',
+                        pageTitle: document.title || '',
+                        sequentialLocked: true,
+                        sequentialTotalHint: bestGroup.items.length
+                    });
+                }
+
                 // Очищаем старые маркеры
                 try {
                     var oldMarked = document.querySelectorAll('[data-mesh-step-idx]');
@@ -757,7 +816,9 @@ internal fun buildCdzNavigationDiscoveryJs(): String {
                     apiTaskCount: apiTaskCount,
                     hasCrossOriginIframe: crossOriginIframes > 0,
                     currentUrl: window.location.href || '',
-                    pageTitle: document.title || ''
+                    pageTitle: document.title || '',
+                    sequentialLocked: false,
+                    sequentialTotalHint: stepsOut.length
                 });
             }
 
@@ -1001,9 +1062,18 @@ private fun buildIframeSignatureJs(): String = """
     (function() {
         var parts = [window.location.href || ''];
         try {
+            var curTaskInput = document.querySelector('input[name="current_task_id"]');
+            if (curTaskInput && curTaskInput.value) parts.push('tid=' + curTaskInput.value);
+            var activeStep = document.querySelector('[data-mesh-step-idx].active, [data-mesh-step-idx][aria-current="page"], [data-mesh-step-idx][aria-selected="true"]');
+            if (activeStep) parts.push('act=' + (activeStep.getAttribute('data-mesh-step-idx') || ''));
             var ifs = document.querySelectorAll('iframe');
             for (var i = 0; i < ifs.length; i++) {
                 parts.push(ifs[i].src || '');
+            }
+            var mainEl = document.querySelector('.task-text, main, [role="main"]') || document.body;
+            if (mainEl) {
+                var txt = (mainEl.innerText || mainEl.textContent || '').replace(/\s+/g, ' ').trim();
+                parts.push('txt=' + txt.slice(0, 140));
             }
         } catch (e) {}
         return parts.join('|');
@@ -1020,6 +1090,30 @@ private suspend fun snapshotWebViewBitmap(webView: WebView): Bitmap? = withConte
         webView.draw(canvas)
         bmp
     }.getOrNull()
+}
+
+/**
+ * Сверхбыстрая миниатюра (~180x360) для перцептивного отслеживания смены шага и анти-дубликации:
+ * работает ~в 30 раз быстрее и тратит ~в 30 раз меньше памяти, чем полноразмерный ARGB_8888 снимок.
+ */
+private suspend fun snapshotWebViewThumbnailFp(webView: WebView): Pair<LongArray?, Boolean> = withContext(Dispatchers.Main) {
+    val w = webView.width
+    val h = webView.height
+    if (w <= 0 || h <= 0) return@withContext (null to false)
+    val scale = (180f / w.toFloat()).coerceIn(0.10f, 0.28f)
+    val tw = (w * scale).toInt().coerceAtLeast(32)
+    val th = (h * scale).toInt().coerceAtLeast(32)
+    runCatching {
+        val bmp = Bitmap.createBitmap(tw, th, Bitmap.Config.RGB_565)
+        try {
+            val canvas = Canvas(bmp)
+            canvas.scale(scale, scale)
+            webView.draw(canvas)
+            computeFrameFingerprint(bmp) to isBlankOrLoadingFrame(bmp)
+        } finally {
+            bmp.recycle()
+        }
+    }.getOrDefault(null to false)
 }
 
 private suspend fun saveBitmapAsPreparedImage(
@@ -1049,17 +1143,22 @@ internal suspend fun captureWebViewStepWithScroll(
     context: Context,
     webView: WebView,
     stepNumber: Int,
+    maxScreens: Int = MAX_SCROLL_SHOTS_PER_STEP,
 ): List<PreparedCdzImage> {
     val results = mutableListOf<PreparedCdzImage>()
-    val metricsRaw = evaluateJsString(webView, buildCdzScrollMetricsJs(), timeoutMs = 2000L)
+    val metricsRaw = if (maxScreens > 1) {
+        evaluateJsString(webView, buildCdzScrollMetricsJs(), timeoutMs = 1500L)
+    } else {
+        null
+    }
     val metrics = runCatching { JSONObject(metricsRaw.orEmpty()) }.getOrNull()
     val scrollHeight = metrics?.optInt("scrollHeight", 0) ?: 0
     val clientHeight = metrics?.optInt("clientHeight", 0) ?: 0
     val origScrollTop = metrics?.optInt("scrollTop", 0) ?: 0
 
     if (origScrollTop > 10) {
-        evaluateJsString(webView, buildCdzScrollToJs(0), timeoutMs = 1200L)
-        delay(200L)
+        evaluateJsString(webView, buildCdzScrollToJs(0), timeoutMs = 1000L)
+        delay(140L)
     }
 
     var lastFp: LongArray? = null
@@ -1073,18 +1172,18 @@ internal suspend fun captureWebViewStepWithScroll(
         }
     }
 
-    if (clientHeight > 120 && scrollHeight > clientHeight + 130) {
+    if (maxScreens > 1 && clientHeight > 120 && scrollHeight > clientHeight + 130) {
         val stepPx = (clientHeight * 0.82f).toInt().coerceAtLeast(180)
         val maxY = (scrollHeight - clientHeight).coerceAtLeast(0)
         var currentY = 0
         var part = 1
-        while (currentY < maxY - 40 && part < MAX_SCROLL_SHOTS_PER_STEP) {
+        while (currentY < maxY - 40 && part < maxScreens) {
             val nextY = (currentY + stepPx).coerceAtMost(maxY)
-            val actualRaw = evaluateJsString(webView, buildCdzScrollToJs(nextY), timeoutMs = 1200L)
+            val actualRaw = evaluateJsString(webView, buildCdzScrollToJs(nextY), timeoutMs = 1000L)
             val actualY = actualRaw?.toIntOrNull() ?: nextY
             if (actualY <= currentY + 25) break
             currentY = actualY
-            delay(240L)
+            delay(180L)
 
             val bmp = snapshotWebViewBitmap(webView) ?: break
             try {
@@ -1099,49 +1198,51 @@ internal suspend fun captureWebViewStepWithScroll(
                 bmp.recycle()
             }
         }
-        evaluateJsString(webView, buildCdzScrollToJs(0), timeoutMs = 1200L)
+        evaluateJsString(webView, buildCdzScrollToJs(0), timeoutMs = 1000L)
     }
 
     return results
 }
 
+/**
+ * Быстрое ожидание перехода на следующий шаг с миниатюрным fingerprint и ранним выходом:
+ * - если за [noChangeAbortMs] (~1.4 с) не изменился ни DOM/URL/iframe, ни экран — сразу возвращает `false` (не тратим время и не снимаем дубль);
+ * - как только контент изменился и стабилизировался — сразу возвращает `true`.
+ */
 private suspend fun waitForStepTransition(
     webView: WebView,
     prevFingerprint: LongArray?,
     prevSignature: String,
     isPageLoadingProvider: () -> Boolean,
     isCancelled: () -> Boolean,
-) {
-    delay(450L)
+    noChangeAbortMs: Long = 1450L,
+    maxWaitMs: Long = 3800L,
+): Boolean {
+    delay(220L)
     val startedAt = System.currentTimeMillis()
-    val maxWaitMs = 4800L
     var changedAt = -1L
     var prevSampleFp: LongArray? = prevFingerprint
     var stableCount = 0
 
     while (System.currentTimeMillis() - startedAt < maxWaitMs) {
-        if (isCancelled()) return
+        if (isCancelled()) return changedAt > 0L
         if (isPageLoadingProvider()) {
-            delay(250L)
+            changedAt = maxOf(changedAt, System.currentTimeMillis())
+            delay(180L)
             continue
         }
-        val curSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1200L).orEmpty()
-        val bmp = snapshotWebViewBitmap(webView)
-        var curFp: LongArray? = null
-        var blank = false
-        if (bmp != null) {
-            try {
-                curFp = computeFrameFingerprint(bmp)
-                blank = isBlankOrLoadingFrame(bmp)
-            } finally {
-                bmp.recycle()
-            }
-        }
+        val curSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 900L).orEmpty()
+        val (curFp, blank) = snapshotWebViewThumbnailFp(webView)
 
-        val visualChanged = frameDifferenceRatio(prevFingerprint, curFp) >= 0.025f
+        val visualChanged = frameDifferenceRatio(prevFingerprint, curFp) >= 0.022f
         val sigChanged = curSig.isNotBlank() && prevSignature.isNotBlank() && curSig != prevSignature
         if (changedAt < 0L && (visualChanged || sigChanged)) {
             changedAt = System.currentTimeMillis()
+        }
+
+        // Если за noChangeAbortMs ни подпись DOM/URL/iframe, ни экран не изменились — клик не сработал
+        if (changedAt < 0L && (System.currentTimeMillis() - startedAt >= noChangeAbortMs)) {
+            return false
         }
 
         if (changedAt > 0L && !blank) {
@@ -1151,14 +1252,18 @@ private suspend fun waitForStepTransition(
             } else {
                 stableCount = 0
             }
-            if (stableCount >= 2 || (System.currentTimeMillis() - changedAt >= 2000L)) {
-                return
+            if (stableCount >= 1 && (System.currentTimeMillis() - changedAt >= 260L)) {
+                return true
+            }
+            if (System.currentTimeMillis() - changedAt >= 1400L) {
+                return true
             }
         }
 
         prevSampleFp = curFp
-        delay(320L)
+        delay(180L)
     }
+    return changedAt > 0L
 }
 
 /**
@@ -1185,27 +1290,35 @@ internal suspend fun runAutoMultiPageCdzCollection(
 
     // Временно отключаем CSS-инверсию тёмной темы, чтобы скриншоты в PDF были на чистом белом фоне
     onTemporarilySetLightForCapture(true)
-    delay(180L)
+    delay(120L)
 
     return try {
-        onProgress(CdzAutoCollectProgress(0, null, "Проверяем все задания и навигацию...", 0))
+        onProgress(CdzAutoCollectProgress(0, null, "Анализируем задания и навигацию...", 0))
 
         // 1. Если это БЦОК TestingPlayer — догружаем все задания через API без кликов
         runCatching { prefetchApkproTasks() }
 
         // 2. Обнаруживаем структуру многостраничности
-        val navRaw = evaluateJsString(webView, buildCdzNavigationDiscoveryJs(), timeoutMs = 4500L)
+        val navRaw = evaluateJsString(webView, buildCdzNavigationDiscoveryJs(), timeoutMs = 3500L)
         val plan = parseNavigationPlanJson(navRaw)
         val stepLabelSet = plan.steps.map { it.label }.toSet()
         val resolvedProvider = plan.provider.ifBlank { MoRegionFeatures.classifyMoCdzProvider(startUrl) }
         val collectedSteps = mutableListOf<CdzCollectedStep>()
         val seenSignatures = LinkedHashSet<String>()
+        var sequentialLockedReason: String? = if (plan.sequentialLocked) {
+            "Эта платформа открывает следующее задание только после ответа на текущее"
+        } else {
+            null
+        }
+        var sequentialTotalHint = plan.sequentialTotalHint
 
         suspend fun collectSingleStep(
             stepNumber: Int,
             stepLabel: String,
             stepStartTs: Long,
             includePriorMedia: Boolean,
+            singleScreenOnly: Boolean = false,
+            forceVisualSnapshot: Boolean = false,
         ): CdzCollectedStep? {
             val rawJson = extractCurrentStepPayload()
             val root = runCatching { JSONObject(rawJson.orEmpty()) }.getOrNull() ?: JSONObject()
@@ -1262,11 +1375,17 @@ internal suspend fun runAutoMultiPageCdzCollection(
                 }
 
             val noiseOnly = isChromeNoiseOnlyText(rawText, stepLabelSet)
-            val needsVisualCapture = hasCrossOriginIframe ||
+            val needsVisualCapture = forceVisualSnapshot ||
+                hasCrossOriginIframe ||
                 (tasksArr.length() == 0 && (noiseOnly || rawText.length < 420 || imgPrep.prepared.isEmpty()))
 
             val visualShots = if (needsVisualCapture) {
-                captureWebViewStepWithScroll(context, webView, stepNumber)
+                captureWebViewStepWithScroll(
+                    context = context,
+                    webView = webView,
+                    stepNumber = stepNumber,
+                    maxScreens = if (singleScreenOnly) 1 else MAX_SCROLL_SHOTS_PER_STEP,
+                )
             } else {
                 emptyList()
             }
@@ -1284,14 +1403,15 @@ internal suspend fun runAutoMultiPageCdzCollection(
                 rawText
             }
 
+            val firstTaskSnippet = tasksArr.optJSONObject(0)?.optString("text").orEmpty().take(160)
             val sig = buildString {
                 append(pageUrl.substringBefore('#'))
                 append('|')
                 append(tasksArr.length())
                 append('|')
-                append(cleanTextForStep.take(180))
+                append(firstTaskSnippet)
                 append('|')
-                append(visualShots.size)
+                append(cleanTextForStep.take(180))
             }
 
             return CdzCollectedStep(
@@ -1319,6 +1439,8 @@ internal suspend fun runAutoMultiPageCdzCollection(
             CdzNavMode.STEPPER_CLICK -> {
                 val steps = plan.steps.take(MAX_AUTO_STEPS)
                 val originalIndex = plan.activeIndex.coerceIn(0, (steps.size - 1).coerceAtLeast(0))
+                var lastCollectedFp: LongArray? = null
+                var consecutiveNoChange = 0
 
                 for (i in steps.indices) {
                     if (isCancelled()) {
@@ -1337,39 +1459,59 @@ internal suspend fun runAutoMultiPageCdzCollection(
                     val stepStartTs = System.currentTimeMillis()
                     val shouldClick = !(i == 0 && step.isActive)
                     if (shouldClick) {
-                        val prevBmp = snapshotWebViewBitmap(webView)
-                        val prevFp = prevBmp?.let { b ->
-                            try { computeFrameFingerprint(b) } finally { b.recycle() }
-                        }
-                        val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1200L).orEmpty()
-                        evaluateJsString(webView, buildCdzClickStepJs(step.index, step.label), timeoutMs = 2500L)
-                        waitForStepTransition(
+                        val (prevFp, _) = snapshotWebViewThumbnailFp(webView)
+                        val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1000L).orEmpty()
+                        evaluateJsString(webView, buildCdzClickStepJs(step.index, step.label), timeoutMs = 2000L)
+                        val transitioned = waitForStepTransition(
                             webView = webView,
                             prevFingerprint = prevFp,
                             prevSignature = prevSig,
                             isPageLoadingProvider = isPageLoadingProvider,
                             isCancelled = isCancelled,
                         )
+                        if (!transitioned) {
+                            consecutiveNoChange++
+                            // Если первый же переход с задания 1 на 2 не сработал — платформа не даёт листать без ответа
+                            if (collectedSteps.isNotEmpty() && (i <= 1 || consecutiveNoChange >= 2)) {
+                                sequentialLockedReason = "Эта платформа открывает следующее задание только после ответа на текущее"
+                                sequentialTotalHint = maxOf(sequentialTotalHint, steps.size)
+                                break
+                            }
+                            continue
+                        }
+                        consecutiveNoChange = 0
                     }
                     if (isCancelled()) {
                         stoppedEarly = true
                         break
                     }
-                    collectSingleStep(
+                    val (curStepFp, _) = snapshotWebViewThumbnailFp(webView)
+                    val collected = collectSingleStep(
                         stepNumber = i + 1,
                         stepLabel = step.label,
                         stepStartTs = stepStartTs,
                         includePriorMedia = (i == 0),
-                    )?.let { collected ->
+                    )
+                    if (collected != null) {
+                        val isDuplicateFrame = lastCollectedFp != null &&
+                            frameDifferenceRatio(lastCollectedFp, curStepFp) < 0.015f &&
+                            collected.contentSignature in seenSignatures
+                        if (isDuplicateFrame) {
+                            sequentialLockedReason = "Следующее задание закрыто до ответа на текущее"
+                            sequentialTotalHint = maxOf(sequentialTotalHint, steps.size)
+                            break
+                        }
+                        seenSignatures += collected.contentSignature
+                        lastCollectedFp = curStepFp
                         collectedSteps += collected
                     }
                 }
 
-                // Возвращаем пользователя на исходный шаг, если автосбор дошёл до конца
-                if (!stoppedEarly && steps.size > 1 && originalIndex in steps.indices) {
+                // Возвращаем пользователя на исходный шаг, если переключились на другие шаги
+                if (!stoppedEarly && collectedSteps.size > 1 && originalIndex in steps.indices) {
                     val orig = steps[originalIndex]
                     runCatching {
-                        evaluateJsString(webView, buildCdzClickStepJs(orig.index, orig.label), timeoutMs = 2000L)
+                        evaluateJsString(webView, buildCdzClickStepJs(orig.index, orig.label), timeoutMs = 1500L)
                     }
                 }
             }
@@ -1393,11 +1535,8 @@ internal suspend fun runAutoMultiPageCdzCollection(
                     val stepStartTs = System.currentTimeMillis()
                     val curUrlNow = withContext(Dispatchers.Main) { webView.url.orEmpty() }
                     if (curUrlNow != step.url) {
-                        val prevBmp = snapshotWebViewBitmap(webView)
-                        val prevFp = prevBmp?.let { b ->
-                            try { computeFrameFingerprint(b) } finally { b.recycle() }
-                        }
-                        val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1200L).orEmpty()
+                        val (prevFp, _) = snapshotWebViewThumbnailFp(webView)
+                        val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1000L).orEmpty()
                         withContext(Dispatchers.Main) { webView.loadUrl(step.url) }
                         waitForStepTransition(
                             webView = webView,
@@ -1405,6 +1544,7 @@ internal suspend fun runAutoMultiPageCdzCollection(
                             prevSignature = prevSig,
                             isPageLoadingProvider = isPageLoadingProvider,
                             isCancelled = isCancelled,
+                            noChangeAbortMs = 2400L,
                         )
                     }
                     if (isCancelled()) {
@@ -1449,43 +1589,39 @@ internal suspend fun runAutoMultiPageCdzCollection(
                         includePriorMedia = (stepNum == 1),
                     )
                     if (collected != null) {
-                        if (stepNum > 1 && !collected.visualCaptureUsed && collected.contentSignature in seenSignatures) {
+                        if (stepNum > 1 && collected.contentSignature in seenSignatures) {
                             break
                         }
                         seenSignatures += collected.contentSignature
                         collectedSteps += collected
                     }
 
-                    val prevBmp = snapshotWebViewBitmap(webView)
-                    val prevFp = prevBmp?.let { b ->
-                        try { computeFrameFingerprint(b) } finally { b.recycle() }
-                    }
-                    val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1200L).orEmpty()
-                    val clickRes = evaluateJsString(webView, buildCdzClickNextJs(), timeoutMs = 2000L)
+                    val (prevFp, _) = snapshotWebViewThumbnailFp(webView)
+                    val prevSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1000L).orEmpty()
+                    val clickRes = evaluateJsString(webView, buildCdzClickNextJs(), timeoutMs = 1800L)
                     if (clickRes != "clicked") break
 
-                    waitForStepTransition(
+                    val changed = waitForStepTransition(
                         webView = webView,
                         prevFingerprint = prevFp,
                         prevSignature = prevSig,
                         isPageLoadingProvider = isPageLoadingProvider,
                         isCancelled = isCancelled,
                     )
-
-                    val afterBmp = snapshotWebViewBitmap(webView)
-                    val afterFp = afterBmp?.let { b ->
-                        try { computeFrameFingerprint(b) } finally { b.recycle() }
-                    }
-                    val afterSig = evaluateJsString(webView, buildIframeSignatureJs(), timeoutMs = 1200L).orEmpty()
-                    if (frameDifferenceRatio(prevFp, afterFp) < 0.015f && afterSig == prevSig) {
-                        break
-                    }
+                    if (!changed) break
                 }
             }
 
             CdzNavMode.SINGLE_PAGE -> {
-                onProgress(CdzAutoCollectProgress(1, 1, "Собираем задание целиком...", 0))
-                collectSingleStep(1, "1", System.currentTimeMillis(), includePriorMedia = true)?.let {
+                onProgress(CdzAutoCollectProgress(1, 1, "Мгновенно собираем задание ($resolvedProvider)...", 0))
+                collectSingleStep(
+                    stepNumber = 1,
+                    stepLabel = "1",
+                    stepStartTs = System.currentTimeMillis(),
+                    includePriorMedia = true,
+                    singleScreenOnly = plan.sequentialLocked,
+                    forceVisualSnapshot = plan.sequentialLocked,
+                )?.let {
                     collectedSteps += it
                 }
             }
@@ -1499,6 +1635,8 @@ internal suspend fun runAutoMultiPageCdzCollection(
             steps = collectedSteps,
             manualCaptures = manualCaptures,
             stoppedEarly = stoppedEarly,
+            sequentialLockedReason = sequentialLockedReason,
+            sequentialTotalHint = sequentialTotalHint,
         )
     } finally {
         onTemporarilySetLightForCapture(false)
@@ -1512,6 +1650,8 @@ internal fun buildCombinedCdzResult(
     steps: List<CdzCollectedStep>,
     manualCaptures: List<PreparedCdzImage> = emptyList(),
     stoppedEarly: Boolean = false,
+    sequentialLockedReason: String? = null,
+    sequentialTotalHint: Int = 0,
 ): CdzAutoCollectResult {
     val rawTextsCleaned = deduplicateCommonLines(steps.map { it.rawText })
     val sections = mutableListOf<CdzPdfSection>()
@@ -1622,7 +1762,7 @@ internal fun buildCombinedCdzResult(
         }
 
         val sectionHeader = when {
-            steps.size == 1 && hasStructuredTasks -> "Задание 1 ($provider)"
+            steps.size == 1 && sequentialTotalHint > 1 -> "Текущее задание (всего на платформе: $sequentialTotalHint • $provider)"
             steps.size == 1 -> "Задание 1 ($provider)"
             else -> {
                 if (Regex("""^\d+$""").matches(step.label)) {
@@ -1678,5 +1818,7 @@ internal fun buildCombinedCdzResult(
         allMedia = allMedia,
         stepsCollected = steps.size,
         stoppedEarly = stoppedEarly,
+        sequentialLockedReason = sequentialLockedReason,
+        sequentialTotalHint = sequentialTotalHint,
     )
 }

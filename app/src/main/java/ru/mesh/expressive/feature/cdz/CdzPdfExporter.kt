@@ -396,9 +396,9 @@ internal suspend fun exportStructuredCdzToPdfAndMedia(
                     try {
                         val maxImgW = contentWidth.toFloat()
                         val maxImgH = if (isStepCapture) usableHeight * 0.86f else usableHeight * 0.65f
-                        val scale = minOf(maxImgW / bitmap.width.toFloat(), maxImgH / bitmap.height.toFloat(), 1f)
-                        val drawW = bitmap.width * scale
-                        val drawH = bitmap.height * scale
+                        var scale = minOf(maxImgW / bitmap.width.toFloat(), maxImgH / bitmap.height.toFloat(), 1f)
+                        var drawW = bitmap.width * scale
+                        var drawH = bitmap.height * scale
 
                         val caption = if (isStepCapture) {
                             if (section.images.size > 1) "Экран ${imgIdx + 1} из ${section.images.size}" else ""
@@ -406,6 +406,14 @@ internal suspend fun exportStructuredCdzToPdfAndMedia(
                             "Изображение ${imgIdx + 1} (${img.fileName})"
                         }
                         val captionHeight = if (caption.isNotBlank()) 16f else 0f
+                        // Если на текущей странице осталось >= 52% рабочей высоты, аккуратно вписываем
+                        // скриншот прямо под заголовком и текстом задания, не оставляя полупустой лист
+                        val remainingH = usableBottom - cursorY - captionHeight - 10f
+                        if (drawH > remainingH && remainingH >= usableHeight * 0.52f) {
+                            scale = minOf(maxImgW / bitmap.width.toFloat(), remainingH / bitmap.height.toFloat(), 1f)
+                            drawW = bitmap.width * scale
+                            drawH = bitmap.height * scale
+                        }
                         ensureSpace(drawH + captionHeight + 10f)
                         if (caption.isNotBlank()) {
                             drawTextBlock(caption, metaPaint, spacingAfter = 3f)

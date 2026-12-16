@@ -56,6 +56,7 @@ object MoRegionFeatures {
         val low = url.orEmpty().lowercase(Locale.ROOT)
         return when {
             low.isBlank() -> "ЦДЗ"
+            low.contains("01math") -> "Цифровой учитель (01math)"
             low.contains("academy-content.apkpro.ru") -> "БЦОК"
             low.contains("uchi.ru") -> "Учи.ру"
             low.contains("olymponline.ru") -> "Олимпиады Взлёт"
