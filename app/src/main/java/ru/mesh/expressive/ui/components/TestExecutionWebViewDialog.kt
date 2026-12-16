@@ -23,12 +23,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -97,11 +99,63 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
         }
         val isPageLoadingRef = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
         var pendingCdzExport by remember { mutableStateOf<PendingCdzExportData?>(null) }
+        var geminiLaunchRequest by remember(targetUrl) {
+            mutableStateOf<ru.mesh.expressive.feature.cdz.GeminiWebLaunchRequest?>(null)
+        }
+        var moreMenuExpanded by remember { mutableStateOf(false) }
         var capturedStepPages by remember(targetUrl) { mutableStateOf<List<PreparedCdzImage>>(emptyList()) }
         var autoCollectProgress by remember(targetUrl) {
             mutableStateOf<ru.mesh.expressive.feature.cdz.CdzAutoCollectProgress?>(null)
         }
         val autoCollectCancelRef = remember(targetUrl) { java.util.concurrent.atomic.AtomicBoolean(false) }
+
+        fun launchQuickGeminiSolve() {
+            val wv = webViewRef ?: return
+            if (autoCollectProgress != null) return
+            coroutineScope.launch {
+                val eNonce = UUID.randomUUID().toString()
+                val def = CompletableDeferred<String?>()
+                deferredExtractionMap[eNonce] = def
+                withContext(Dispatchers.Main) {
+                    wv.evaluateJavascript(buildCdzExtractionJs(eNonce, maxImages = 8), null)
+                }
+                val rawJson = withTimeoutOrNull(4500L) { def.await() }
+                deferredExtractionMap.remove(eNonce)
+
+                val root = runCatching { JSONObject(rawJson.orEmpty()) }.getOrNull() ?: JSONObject()
+                val tasksArr = root.optJSONArray("tasks")
+                val rawText = root.optString("rawText", "")
+                    .replace(Regex("""</?(?:body|html)[^>]*>""", RegexOption.IGNORE_CASE), "")
+                    .trim()
+                val title = root.optString("title").ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }
+                val tasksGson = tasksArr?.let {
+                    runCatching { com.google.gson.JsonParser.parseString(it.toString()).asJsonArray }.getOrNull()
+                }
+                val shot = captureWebViewToPreparedImage(context, wv, 1)
+                val attachments = buildList {
+                    if (shot != null) add(shot.uri)
+                    capturedStepPages.forEach { add(it.uri) }
+                }.distinct()
+
+                val formatted = if ((tasksArr != null && tasksArr.length() > 0) || rawText.length >= 25) {
+                    formatStructuredCdzText(
+                        title = title,
+                        tasks = tasksGson,
+                        rawText = rawText,
+                        copiedImagesCount = attachments.size,
+                        failedImageLinks = emptyList(),
+                        includeAiPromptFooter = true,
+                    )
+                } else {
+                    "Реши задание с прикреплённого скриншота ($title). Дай краткий и точный ответ по каждому пункту."
+                }
+                geminiLaunchRequest = ru.mesh.expressive.feature.cdz.GeminiWebLaunchRequest(
+                    prompt = formatted,
+                    attachmentUris = attachments,
+                    title = "Gemini • $title",
+                )
+            }
+        }
 
         fun launchFullAutoPdfExport() {
             val wv = webViewRef ?: return
@@ -266,12 +320,14 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                         },
                         actions = {
                             ExpressiveIconButton(
-                                tooltipText = if (isCdzDarkTheme) "Светлая тема ЦДЗ" else "Тёмная тема ЦДЗ",
-                                onClick = { isCdzDarkTheme = !isCdzDarkTheme }
+                                tooltipText = "Решить во встроенном Gemini",
+                                enabled = autoCollectProgress == null,
+                                onClick = { launchQuickGeminiSolve() },
                             ) {
                                 Icon(
-                                    imageVector = if (isCdzDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
-                                    contentDescription = if (isCdzDarkTheme) "Светлая тема ЦДЗ" else "Тёмная тема ЦДЗ"
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = "Решить во встроенном Gemini",
+                                    tint = MaterialTheme.colorScheme.primary,
                                 )
                             }
                             ExpressiveIconButton(
@@ -330,14 +386,53 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                             }) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Обновить")
                             }
-                            ExpressiveIconButton(tooltipText = "В браузере", onClick = {
-                                try {
-                                    val openUrl = webViewRef?.url?.takeIf { it.startsWith("http") } ?: targetUrl
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
-                                    context.startActivity(intent)
-                                } catch (_: Exception) {}
-                            }) {
-                                Icon(Icons.Rounded.OpenInBrowser, contentDescription = "В браузере")
+                            Box {
+                                ExpressiveIconButton(
+                                    tooltipText = "Ещё",
+                                    onClick = { moreMenuExpanded = true },
+                                ) {
+                                    Icon(Icons.Rounded.MoreVert, contentDescription = "Ещё")
+                                }
+                                DropdownMenu(
+                                    expanded = moreMenuExpanded,
+                                    onDismissRequest = { moreMenuExpanded = false },
+                                ) {
+                                    DropdownMenuItem(
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isCdzDarkTheme) Icons.Rounded.LightMode else Icons.Rounded.DarkMode,
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        text = { Text(if (isCdzDarkTheme) "Светлая тема ЦДЗ" else "Тёмная тема ЦДЗ") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            isCdzDarkTheme = !isCdzDarkTheme
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.AutoAwesome, contentDescription = null) },
+                                        text = { Text("Открыть чат Gemini") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            geminiLaunchRequest = ru.mesh.expressive.feature.cdz.GeminiWebLaunchRequest(
+                                                title = "Google Gemini",
+                                            )
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        leadingIcon = { Icon(Icons.Rounded.OpenInBrowser, contentDescription = null) },
+                                        text = { Text("Открыть в браузере") },
+                                        onClick = {
+                                            moreMenuExpanded = false
+                                            try {
+                                                val openUrl = webViewRef?.url?.takeIf { it.startsWith("http") } ?: targetUrl
+                                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(openUrl))
+                                                context.startActivity(intent)
+                                            } catch (_: Exception) {}
+                                        },
+                                    )
+                                }
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(
@@ -878,6 +973,15 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                     detectedProvider = exportData.detectedProvider,
                     manualCapturesCount = capturedStepPages.size,
                     onDismiss = { pendingCdzExport = null },
+                    onSolveInGemini = {
+                        pendingCdzExport = null
+                        val uris = exportData.preparedImages.map { it.uri }
+                        geminiLaunchRequest = ru.mesh.expressive.feature.cdz.GeminiWebLaunchRequest(
+                            prompt = exportData.formattedText,
+                            attachmentUris = uris,
+                            title = "Gemini • ${exportData.title.ifBlank { activeTitle.orEmpty() }.ifBlank { "ЦДЗ" }}",
+                        )
+                    },
                     onAutoCollectAllPagesPdf = {
                         pendingCdzExport = null
                         launchFullAutoPdfExport()
@@ -960,6 +1064,13 @@ fun TestExecutionWebViewDialog(viewModel: MeshMainViewModel) {
                             Toast.LENGTH_SHORT
                         ).show()
                     }
+                )
+            }
+
+            geminiLaunchRequest?.let { req ->
+                ru.mesh.expressive.feature.cdz.GeminiWebDialog(
+                    request = req,
+                    onDismiss = { geminiLaunchRequest = null },
                 )
             }
         }
@@ -1267,6 +1378,7 @@ internal fun CdzImageDestinationSheet(
     detectedProvider: String = "",
     manualCapturesCount: Int = 0,
     onDismiss: () -> Unit,
+    onSolveInGemini: () -> Unit = {},
     onAutoCollectAllPagesPdf: () -> Unit = {},
     onCaptureManualFrame: () -> Unit = {},
     onSavePdf: () -> Unit,
@@ -1320,6 +1432,7 @@ internal fun CdzImageDestinationSheet(
                     detectedNavMode = detectedNavMode,
                     detectedProvider = detectedProvider,
                     manualCapturesCount = manualCapturesCount,
+                    onSolveInGemini = onSolveInGemini,
                     onAutoCollectAllPagesPdf = onAutoCollectAllPagesPdf,
                     onCaptureManualFrame = onCaptureManualFrame,
                     onSavePdf = onSavePdf,
@@ -1341,6 +1454,7 @@ private fun CdzImageDestinationSheetContent(
     detectedNavMode: ru.mesh.expressive.feature.cdz.CdzNavMode = ru.mesh.expressive.feature.cdz.CdzNavMode.SINGLE_PAGE,
     detectedProvider: String = "",
     manualCapturesCount: Int = 0,
+    onSolveInGemini: () -> Unit = {},
     onAutoCollectAllPagesPdf: () -> Unit = {},
     onCaptureManualFrame: () -> Unit = {},
     onSavePdf: () -> Unit = {},
@@ -1406,7 +1520,7 @@ private fun CdzImageDestinationSheetContent(
         Spacer(modifier = Modifier.height(18.dp))
 
         val hasImgs = imagesCount > 0
-        val segCount = if (hasImgs) 6 else 4
+        val segCount = if (hasImgs) 7 else 5
         val autoTitle = when {
             detectedStepsCount > 1 -> "Скачать ВСЁ ЦДЗ в PDF (автосбор $detectedStepsCount стр.)"
             detectedNavMode == ru.mesh.expressive.feature.cdz.CdzNavMode.NEXT_BUTTON -> "Скачать ВСЁ ЦДЗ в PDF (автопроход страниц)"
@@ -1422,10 +1536,19 @@ private fun CdzImageDestinationSheetContent(
             CdzDestinationSegmentItem(
                 index = curIdx++,
                 count = segCount,
+                icon = Icons.Rounded.AutoAwesome,
+                title = "Решить во встроенном Gemini (веб-аккаунт)",
+                subtitle = "Откроет gemini.google.com с твоим Google-аккаунтом, вставит задание и подготовит скрин",
+                highlighted = true,
+                onClick = onSolveInGemini
+            )
+            CdzDestinationSegmentItem(
+                index = curIdx++,
+                count = segCount,
                 icon = Icons.Rounded.PictureAsPdf,
                 title = autoTitle,
                 subtitle = autoSubtitle,
-                highlighted = true,
+                highlighted = false,
                 onClick = onAutoCollectAllPagesPdf
             )
             CdzDestinationSegmentItem(

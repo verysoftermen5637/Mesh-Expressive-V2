@@ -469,4 +469,26 @@ class CdzApkproClientTest {
         assertTrue(lockedPlan.sequentialLocked)
         assertEquals(4, lockedPlan.sequentialTotalHint)
     }
+
+    @Test
+    fun `GeminiWebDialog uses clean Chrome UA for Google Sign-In and builds safe inject JS`() {
+        val ua = ru.mesh.expressive.feature.cdz.GEMINI_CHROME_MOBILE_UA
+        assertFalse(ua.contains("; wv"))
+        assertFalse(ua.contains("Version/"))
+        assertTrue(ua.contains("Chrome/"))
+
+        assertTrue(ru.mesh.expressive.feature.cdz.isGeminiAppUrl("https://gemini.google.com/app"))
+        assertFalse(ru.mesh.expressive.feature.cdz.isGeminiAppUrl("https://accounts.google.com/v3/signin"))
+        assertTrue(ru.mesh.expressive.feature.cdz.isGoogleAuthUrl("https://accounts.google.com/v3/signin/identifier"))
+        assertFalse(ru.mesh.expressive.feature.cdz.isGoogleAuthUrl("https://gemini.google.com/app"))
+
+        val prompt = "Реши уравнение \$x^2 - 7x + 6 = 0\$\nОтвет: \"x1\", \"x2\""
+        val js = ru.mesh.expressive.feature.cdz.buildGeminiInjectPromptJs(prompt)
+        assertTrue(js.contains("rich-textarea"))
+        assertTrue(js.contains("x^2 - 7x + 6 = 0"))
+        assertTrue(js.contains("execCommand('insertText'"))
+
+        val extractJs = ru.mesh.expressive.feature.cdz.buildGeminiExtractLastResponseJs()
+        assertTrue(extractJs.contains("model-response"))
+    }
 }

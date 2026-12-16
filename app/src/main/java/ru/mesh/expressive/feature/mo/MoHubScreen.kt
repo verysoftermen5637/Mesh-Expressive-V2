@@ -21,6 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Delete
@@ -83,6 +84,7 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
     var savedPdfs by remember { mutableStateOf(MoHubDataProvider.listSavedCdzPdfs(context)) }
     var diagnostics by remember { mutableStateOf<List<MoServerCheckResult>>(emptyList()) }
     var runningDiag by remember { mutableStateOf(false) }
+    var showGeminiDialog by remember { mutableStateOf(false) }
 
     // Калькулятор целевой оценки МО
     var avgInput by remember { mutableStateOf("4.20") }
@@ -144,6 +146,7 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
                 SessionStatusRow("Токен «Моя школа» МО", sessionHealth.hasMosregToken)
                 SessionStatusRow("Сессия Госуслуг (для ЦОК/БЦОК/Учи.ру)", sessionHealth.hasGosuslugiCookies)
                 SessionStatusRow("Куки БЦОК (apkpro.ru)", sessionHealth.hasApkproCookies)
+                SessionStatusRow("Google Gemini (личный веб-аккаунт)", sessionHealth.hasGeminiCookies)
                 Spacer(modifier = Modifier.height(10.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(
@@ -155,7 +158,15 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
                         },
                         modifier = Modifier.weight(1f),
                     ) {
-                        Text("Войти в Госуслуги")
+                        Text("Госуслуги")
+                    }
+                    FilledTonalButton(
+                        onClick = { showGeminiDialog = true },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Gemini")
                     }
                     OutlinedButton(
                         onClick = {
@@ -525,6 +536,18 @@ fun MoHubScreen(viewModel: MeshMainViewModel) {
                 }
             }
         }
+    }
+
+    if (showGeminiDialog) {
+        ru.mesh.expressive.feature.cdz.GeminiWebDialog(
+            request = ru.mesh.expressive.feature.cdz.GeminiWebLaunchRequest(
+                title = "Google Gemini",
+            ),
+            onDismiss = {
+                showGeminiDialog = false
+                sessionHealth = MoHubDataProvider.inspectSessionHealth(viewModel.sessionManager)
+            },
+        )
     }
 }
 

@@ -136,6 +136,7 @@ fun CdzNativeScreen(
     var aiApplyingScript by remember { mutableStateOf(false) }
     var aiReport by remember(viewModel.attemptId) { mutableStateOf<CdzAiBatchSaveReport?>(null) }
     var aiExportFeedback by remember { mutableStateOf<String?>(null) }
+    var geminiLaunchRequest by remember(viewModel.attemptId) { mutableStateOf<GeminiWebLaunchRequest?>(null) }
 
     fun resultUrl(attemptId: Long) =
         "${CdzSolveClient.BASE}/exam/challenge/${viewModel.challengeCode}/attempt/$attemptId"
@@ -442,6 +443,31 @@ fun CdzNativeScreen(
                 promptMode = aiPromptMode,
                 onPromptModeChange = { aiPromptMode = it },
                 exportFeedback = aiExportFeedback,
+                onOpenInGemini = { mode ->
+                    coroutineScope.launch {
+                        val assets = aiPreparedAssets ?: if (aiImageCount > 0) {
+                            prepareNativeCdzAiAssets(context, pageUrl, viewModel.tasks).also { aiPreparedAssets = it }
+                        } else {
+                            null
+                        }
+                        val extracted = assets?.extracted ?: collectCdzImages(viewModel.tasks)
+                        val prepared = assets?.preparedImages.orEmpty()
+                        val promptText = buildCdzPromptText(
+                            title = title,
+                            tasks = viewModel.tasks,
+                            mode = mode,
+                            copiedImagesCount = prepared.size,
+                            failedImageLinks = assets?.failedLinks.orEmpty(),
+                            imageTagsByTask = extracted.imageTagsByTask,
+                        )
+                        geminiLaunchRequest = GeminiWebLaunchRequest(
+                            prompt = promptText,
+                            attachmentUris = prepared.map { it.uri },
+                            title = "Gemini • ${title.ifBlank { "ЦДЗ" }}",
+                            autoReturnToScript = (mode == CdzPromptMode.SCRIPT),
+                        )
+                    }
+                },
                 onExport = { mode, destination ->
                     coroutineScope.launch {
                         val status = performCdzAiExport(
@@ -504,6 +530,18 @@ fun CdzNativeScreen(
                 },
             report = aiReport,
             onDismiss = { aiSheetVisible = false },
+        )
+    }
+
+    geminiLaunchRequest?.let { req ->
+        GeminiWebDialog(
+            request = req,
+            onDismiss = { geminiLaunchRequest = null },
+            onApplyResponseToScript = { responseText ->
+                aiScriptText = responseText
+                aiReport = null
+                aiSheetVisible = true
+            },
         )
     }
     }

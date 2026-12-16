@@ -96,6 +96,7 @@ internal fun CdzAiAssistantSheet(
     onPromptModeChange: (CdzPromptMode) -> Unit,
     exportFeedback: String?,
     onExport: (CdzPromptMode, CdzImageDestination) -> Unit,
+    onOpenInGemini: ((CdzPromptMode) -> Unit)? = null,
     scriptText: String,
     onScriptTextChange: (String) -> Unit,
     onPasteScript: () -> Unit,
@@ -219,6 +220,7 @@ internal fun CdzAiAssistantSheet(
                         onPromptModeChange = onPromptModeChange,
                         exportFeedback = exportFeedback,
                         onExport = onExport,
+                        onOpenInGemini = onOpenInGemini,
                         scriptText = scriptText,
                         onScriptTextChange = onScriptTextChange,
                         onPasteScript = onPasteScript,
@@ -243,6 +245,7 @@ internal fun CdzAiAssistantSheetContent(
     onPromptModeChange: (CdzPromptMode) -> Unit,
     exportFeedback: String?,
     onExport: (CdzPromptMode, CdzImageDestination) -> Unit,
+    onOpenInGemini: ((CdzPromptMode) -> Unit)? = null,
     scriptText: String,
     onScriptTextChange: (String) -> Unit,
     onPasteScript: () -> Unit,
@@ -304,10 +307,24 @@ internal fun CdzAiAssistantSheetContent(
 
         // Верхняя секция: экспорт промпта (ветвление при наличии фото)
         if (!hasImages) {
+            val noImgCount = if (onOpenInGemini != null) 4 else 3
+            var noImgIdx = 0
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (onOpenInGemini != null) {
+                    AiSheetSegmentItem(
+                        index = noImgIdx++,
+                        count = noImgCount,
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Решить во встроенном Gemini (веб-аккаунт)",
+                        subtitle = "Вставит JSON-промпт в твой Gemini и вернёт ответ в скрипт ниже",
+                        highlighted = true,
+                        enabled = !preparingImages,
+                        onClick = { onOpenInGemini(CdzPromptMode.SCRIPT) },
+                    )
+                }
                 AiSheetSegmentItem(
-                    index = 0,
-                    count = 3,
+                    index = noImgIdx++,
+                    count = noImgCount,
                     icon = Icons.Rounded.Description,
                     title = "Обычный промпт (решу сам)",
                     subtitle = "Читаемый текст всех заданий и вариантов для самостоятельного ввода",
@@ -316,18 +333,18 @@ internal fun CdzAiAssistantSheetContent(
                     onClick = { onExport(CdzPromptMode.NORMAL, CdzImageDestination.TEXT_ONLY) },
                 )
                 AiSheetSegmentItem(
-                    index = 1,
-                    count = 3,
+                    index = noImgIdx++,
+                    count = noImgCount,
                     icon = Icons.Rounded.AutoAwesome,
                     title = "Промпт со скриптом для нейронки",
                     subtitle = "Скопирует задания с JSON-схемой для автозаполнения в блоке ниже",
-                    highlighted = true,
+                    highlighted = onOpenInGemini == null,
                     enabled = !preparingImages,
                     onClick = { onExport(CdzPromptMode.SCRIPT, CdzImageDestination.TEXT_ONLY) },
                 )
                 AiSheetSegmentItem(
-                    index = 2,
-                    count = 3,
+                    index = noImgIdx,
+                    count = noImgCount,
                     icon = Icons.Rounded.Description,
                     title = "Скачать PDF (всё ЦДЗ + аудио)",
                     subtitle = "Сохранит полный PDF в Загрузки/MeshExpressive и аудиофайлы рядом",
@@ -374,10 +391,24 @@ internal fun CdzAiAssistantSheetContent(
             }
 
             val imagesReady = !preparingImages && preparedImagesCount > 0
+            val imgSegCount = if (onOpenInGemini != null) 5 else 4
+            var imgSegIdx = 0
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                if (onOpenInGemini != null) {
+                    AiSheetSegmentItem(
+                        index = imgSegIdx++,
+                        count = imgSegCount,
+                        icon = Icons.Rounded.AutoAwesome,
+                        title = "Решить во встроенном Gemini (веб-аккаунт)",
+                        subtitle = "Откроет твой Gemini с промптом и подготовленными фото заданий",
+                        highlighted = true,
+                        enabled = !preparingImages,
+                        onClick = { onOpenInGemini(promptMode) },
+                    )
+                }
                 AiSheetSegmentItem(
-                    index = 0,
-                    count = 4,
+                    index = imgSegIdx++,
+                    count = imgSegCount,
                     icon = Icons.Rounded.Description,
                     title = "Скачать PDF (всё ЦДЗ: фото + аудио)",
                     subtitle = if (imagesReady) {
@@ -387,13 +418,13 @@ internal fun CdzAiAssistantSheetContent(
                     } else {
                         "Полный PDF всех заданий и ссылок в Загрузки/MeshExpressive"
                     },
-                    highlighted = true,
+                    highlighted = onOpenInGemini == null,
                     enabled = !preparingImages,
                     onClick = { onExport(promptMode, CdzImageDestination.PDF_FULL) },
                 )
                 AiSheetSegmentItem(
-                    index = 1,
-                    count = 4,
+                    index = imgSegIdx++,
+                    count = imgSegCount,
                     icon = Icons.Rounded.PhotoLibrary,
                     title = "В галерею + промпт в буфер",
                     subtitle = if (imagesReady) {
@@ -408,8 +439,8 @@ internal fun CdzAiAssistantSheetContent(
                     onClick = { onExport(promptMode, CdzImageDestination.GALLERY_AND_TEXT) },
                 )
                 AiSheetSegmentItem(
-                    index = 2,
-                    count = 4,
+                    index = imgSegIdx++,
+                    count = imgSegCount,
                     icon = Icons.Rounded.ContentCopy,
                     title = "В историю буфера (Gboard)",
                     subtitle = "Фото по очереди в буфер обмена, затем текст промпта",
@@ -418,8 +449,8 @@ internal fun CdzAiAssistantSheetContent(
                     onClick = { onExport(promptMode, CdzImageDestination.CLIPBOARD_HISTORY) },
                 )
                 AiSheetSegmentItem(
-                    index = 3,
-                    count = 4,
+                    index = imgSegIdx,
+                    count = imgSegCount,
                     icon = Icons.Rounded.Description,
                     title = "Только текст промпта",
                     subtitle = "Без сохранения картинок, со ссылками на фото внутри текста",

@@ -145,6 +145,7 @@ data class MoSessionHealth(
     val hasMosregToken: Boolean,
     val hasGosuslugiCookies: Boolean,
     val hasApkproCookies: Boolean,
+    val hasGeminiCookies: Boolean = false,
     val regionName: String,
 )
 
@@ -242,6 +243,7 @@ object MoHubDataProvider {
             hasMosregToken = hasToken,
             hasGosuslugiCookies = gosu.isNotBlank(),
             hasApkproCookies = apk.isNotBlank(),
+            hasGeminiCookies = ru.mesh.expressive.feature.cdz.hasGeminiWebSessionCookies(),
             regionName = regionName,
         )
     }
